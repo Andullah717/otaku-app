@@ -1,5 +1,5 @@
 /* أوتاكو — service worker */
-const VERSION = 'otaku-v1';
+const VERSION = 'otaku-v2';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
@@ -44,8 +44,11 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // shell assets: cache first
+  // shell assets: stale-while-revalidate (instant open, updates land next load)
   if (url.origin === self.location.origin) {
-    e.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
+    e.respondWith(caches.open(VERSION).then((c) => c.match(req).then((hit) => {
+      const net = fetch(req).then((res) => { if (res && res.ok) c.put(req, res.clone()); return res; }).catch(() => hit);
+      return hit || net;
+    })));
   }
 });
