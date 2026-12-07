@@ -692,7 +692,7 @@ async function viewDetail(src, parts) {
       html += '<div class="note info">الحلقة الجاية: ' + esc(item.next.episode) + ' — ' + esc(timeAgo(item.next.airingAt)) + '</div>';
     }
 
-    html += '<div class="block"><h3>القصة</h3><p>' + (item.desc ? esc(item.desc) : 'مفيش وصف متاح.') + '</p></div>';
+    html += '<div class="block"><h3>القصة</h3><p dir="auto">' + (item.desc ? esc(item.desc) : 'مفيش وصف متاح.') + '</p></div>';
 
     if ((item.genres || []).length) {
       html += '<div class="block"><h3>التصنيفات</h3><div class="genres">' +
@@ -769,7 +769,7 @@ async function viewList() {
           '<a class="thumb" href="' + href + '">' + (x.cover ? '<img loading="lazy" src="' + esc(x.cover) + '" alt="">' : '') + '</a>' +
           '<div class="body"><a href="' + href + '" style="text-decoration:none;color:inherit"><div class="title">' + esc(x.title) + '</div></a>' +
           '<div class="meta"><span class="pill ' + x.status + '">' + esc(LIST_STATUS[x.status] || '') + '</span> ' +
-          (x.year ? esc(x.year) + ' · ' : '') + esc(x.unit || '') + ' ' + x.progress + total + '</div>' +
+          (x.year ? esc(x.year) + ' · ' : '') + '<span dir="ltr">' + x.progress + (x.total ? ' / ' + x.total : '') + '</span> ' + esc(x.unit || '') + '</div>' +
           '<div class="actions" style="margin:6px 0 0">' +
             '<button class="btn small" data-p="-" data-k="' + esc(x.key) + '">−</button>' +
             '<button class="btn small" data-p="+" data-k="' + esc(x.key) + '">+</button>' +
@@ -903,4 +903,4 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   });
-             }
+}
