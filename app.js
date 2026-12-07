@@ -692,7 +692,8 @@ async function viewDetail(src, parts) {
       html += '<div class="note info">الحلقة الجاية: ' + esc(item.next.episode) + ' — ' + esc(timeAgo(item.next.airingAt)) + '</div>';
     }
 
-    html += '<div class="block"><h3>القصة</h3><p dir="auto">' + (item.desc ? esc(item.desc) : 'مفيش وصف متاح.') + '</p></div>';
+    html += '<div class="block"><h3>القصة</h3><p dir="auto">' + (item.desc ? esc(item.desc) : 'مفيش وصف متاح.') + '</p>' +
+      (item.desc ? '<button class="btn ghost tr-btn" id="tr-btn" type="button">ترجم للعربية</button><div id="tr-out" class="tr-out" hidden></div>' : '') + '</div>';
 
     if ((item.genres || []).length) {
       html += '<div class="block"><h3>التصنيفات</h3><div class="genres">' +
@@ -718,6 +719,7 @@ async function viewDetail(src, parts) {
     html += extra;
     mainEl.innerHTML = html;
     setTitle(item.title);
+    bindDetailTranslate(item);
 
     mainEl.addEventListener('click', function onClick(e) {
       const b = e.target.closest('[data-act]');
@@ -856,6 +858,193 @@ async function viewSettings() {
   document.getElementById('clearcache').addEventListener('click', () => { clearCache(); toast('الكاش اتمسح'); });
 }
 
+
+/* ===== TRANSLATION ===== */
+const TRKEY = 'otaku.trcache.v1';
+let trCache = LS.get(TRKEY, {});
+let trDirty = false;
+function trSaveSoon() { if (trDirty) { LS.set(TRKEY, trCache); trDirty = false; } }
+setInterval(trSaveSoon, 4000);
+function trHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; } return 'h' + (h >>> 0); }
+function trCached(text, tl) { return trCache[tl + '|' + trHash(text)] || ''; }
+function trStore(text, tl, out) { trCache[tl + '|' + trHash(text)] = out; trDirty = true; }
+
+async function translate(text, tl) {
+  tl = tl || 'ar';
+  text = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const hit = trCached(text, tl);
+  if (hit) return hit;
+  // 1) Google gtx (no key, CORS open)
+  try {
+    const u = 'https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=auto&tl=' + tl +
+      '&q=' + encodeURIComponent(text.slice(0, 3500));
+    const r = await fetch(u);
+    if (r.ok) {
+      const j = await r.json();
+      const out = ((j && j[0]) || []).map((p) => (p && p[0]) || '').join('').trim();
+      if (out) { trStore(text, tl, out); return out; }
+    }
+  } catch (e) {}
+  // 2) MyMemory fallback (no key)
+  try {
+    const u = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text.slice(0, 450)) + '&langpair=autodetect|' + tl;
+    const r = await fetch(u);
+    if (r.ok) {
+      const j = await r.json();
+      const out = ((j && j.responseData && j.responseData.translatedText) || '').trim();
+      if (out && !/^MYMEMORY WARNING/i.test(out)) { trStore(text, tl, out); return out; }
+    }
+  } catch (e) {}
+  return '';
+}
+
+function bindDetailTranslate(item) {
+  const btn = mainEl.querySelector('#tr-btn');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    const out = mainEl.querySelector('#tr-out');
+    btn.disabled = true; btn.textContent = 'بيترجم…';
+    out.hidden = false;
+    out.innerHTML = '<p class="loading">بيترجم…</p>';
+    const rows = [];
+    const desc = await translate(item.desc || '');
+    if (desc) rows.push(['القصة', desc]);
+    const tt = await translate(item.title || '');
+    if (tt) rows.push(['الاسم', tt]);
+    const gs = (item.genres || []).slice(0, 6);
+    if (gs.length) {
+      const g = await translate(gs.join(', '));
+      if (g) rows.push(['التصنيفات', g]);
+    }
+    if (rows.length) {
+      out.innerHTML = rows.map((r) => '<div class="tr-line"><span class="tr-tag">' + esc(r[0]) + '</span><p dir="rtl">' + esc(r[1]) + '</p></div>').join('') +
+        '<div class="tr-note">ترجمة آلية من جوجل — بتتحفظ على جهازك فمش بتتبعت تاني.</div>';
+    } else {
+      out.innerHTML = '<div class="note warn">الترجمة مش متاحة دلوقتي (يمكن مفيش نت).</div>';
+    }
+    btn.disabled = false; btn.textContent = 'ترجم للعربية';
+  });
+}
+
+/* ===== IMAGE OCR + TRANSLATION ===== */
+const TESS_VER = '5.1.1';
+let tessLoading = null;
+function loadScriptOnce(src) {
+  return new Promise((res, rej) => {
+    const ex = document.querySelector('script[data-src="' + src + '"]');
+    if (ex) { if (ex.dataset.done) return res(); ex.addEventListener('load', () => res()); ex.addEventListener('error', () => rej(new Error('script'))); return; }
+    const s = document.createElement('script');
+    s.src = src; s.dataset.src = src; s.async = true;
+    s.onload = () => { s.dataset.done = '1'; res(); };
+    s.onerror = () => rej(new Error('مش قادر يحمّل محرك القراءة'));
+    document.head.appendChild(s);
+  });
+}
+async function ensureTesseract() {
+  if (window.Tesseract) return;
+  if (!tessLoading) tessLoading = loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/dist/tesseract.min.js');
+  await tessLoading;
+}
+async function ocrImage(src, lang, onProgress) {
+  await ensureTesseract();
+  const worker = await Tesseract.createWorker(lang, 1, {
+    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/dist/worker.min.js',
+    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/node_modules/tesseract.js-core',
+    langPath: 'https://tessdata.projectnaptha.com/4.0.0',
+    logger: onProgress || function () {}
+  });
+  const res = await worker.recognize(src);
+  await worker.terminate();
+  return (res && res.data && res.data.text) || '';
+}
+
+async function viewTr() {
+  setTitle('ترجمة صورة');
+  mainEl.innerHTML =
+    '<div class="note info">اختار صورة صفحة مانجا أو رواية، والتطبيق يقرا النص منها ويترجمه عربي. القراءة بتحصل على جهازك بمحرك مفتوح (Tesseract) والترجمة من جوجل — من غير أي مفتاح ولا حساب.</div>' +
+    '<div class="block"><h3>الصورة</h3>' +
+      '<div class="field"><label for="ocr-lang">اللغة اللي في الصورة</label>' +
+        '<select id="ocr-lang"><option value="jpn">ياباني</option><option value="chi_sim">صيني (مبسط)</option><option value="chi_tra">صيني (تقليدي)</option><option value="kor">كوري</option><option value="eng">إنجليزي</option></select>' +
+        '<div class="hint">اختار نفس لغة الصفحة. لو غلط، النص هيطلع حروف مبعثرة.</div></div>' +
+      '<div class="field"><label for="ocr-file">صورة من تليفونك</label><input type="file" id="ocr-file" accept="image/*">' +
+        '<div class="hint">بتتقري على جهازك ومش بتترفع لأي سيرفر.</div></div>' +
+      '<div class="field"><label for="ocr-url">أو رابط صورة</label><input type="url" id="ocr-url" dir="ltr" placeholder="https://..."></div>' +
+      '<div class="actions"><button class="btn primary" id="ocr-go" type="button">اقرا وترجم</button></div>' +
+    '</div>' +
+    '<div id="ocr-status" class="note info" hidden></div>' +
+    '<div id="ocr-preview" class="ocr-preview" hidden></div>' +
+    '<div id="ocr-result"></div>' +
+    '<div class="block"><h3>الحدود بصراحة</h3><p>الصفحات المطبوعة والفقاعات الأفقية بتتقرا كويس. المانجا اليابانية اللي بنص عمودي، والخطوط المزخرفة أو المكتوبة بالإيد، بتطلع ناقصة أو غلط. الترجمة آلية، فالأسماء والمصطلحات الخاصة ممكن تتترجم حرفيًا. مفيش ترجمة للصور اللي فيها نص جوه الرسم نفسه.</p></div>';
+
+  const fileEl = mainEl.querySelector('#ocr-file');
+  const urlEl = mainEl.querySelector('#ocr-url');
+  const langEl = mainEl.querySelector('#ocr-lang');
+  const goEl = mainEl.querySelector('#ocr-go');
+  const statusEl = mainEl.querySelector('#ocr-status');
+  const prevEl = mainEl.querySelector('#ocr-preview');
+  const resEl = mainEl.querySelector('#ocr-result');
+  let picked = null;
+
+  fileEl.addEventListener('change', () => {
+    const f = fileEl.files && fileEl.files[0];
+    if (!f) return;
+    picked = URL.createObjectURL(f);
+    urlEl.value = '';
+    prevEl.hidden = false;
+    prevEl.innerHTML = '<img alt="الصورة المختارة" src="' + picked + '">';
+    resEl.innerHTML = '';
+  });
+
+  goEl.addEventListener('click', async () => {
+    let src = picked;
+    if (!src && urlEl.value.trim()) {
+      const u = urlEl.value.trim();
+      try {
+        const r = await fetch(u);
+        const b = await r.blob();
+        src = URL.createObjectURL(b);
+      } catch (e) { src = u; }
+      prevEl.hidden = false;
+      prevEl.innerHTML = '<img alt="الصورة" src="' + esc(src) + '">';
+    }
+    if (!src) { toast('اختار صورة أو رابط الأول'); return; }
+    goEl.disabled = true;
+    statusEl.hidden = false;
+    statusEl.textContent = 'بيحمّل محرك القراءة… (أول مرة بس)';
+    resEl.innerHTML = '';
+    try {
+      const raw = await ocrImage(src, langEl.value, (m) => {
+        if (m && m.status === 'recognizing text') statusEl.textContent = 'بيقرا الصورة… ' + Math.round((m.progress || 0) * 100) + '%';
+        else if (m && m.status) statusEl.textContent = 'بيجهّز… ' + m.status;
+      });
+      const lines = raw.split('\n').map((l) => l.trim()).filter((l) => l.length > 1);
+      if (!lines.length) {
+        statusEl.hidden = true;
+        resEl.innerHTML = '<div class="note warn">مفيش نص اتقرا. جرّب صورة أوضح، أو غيّر اللغة، أو قص الصفحة على الفقاعة.</div>';
+        goEl.disabled = false;
+        return;
+      }
+      statusEl.textContent = 'بيترجم ' + lines.length + ' سطر…';
+      const pairs = [];
+      for (let i = 0; i < Math.min(lines.length, 40); i++) {
+        statusEl.textContent = 'بيترجم… ' + (i + 1) + ' / ' + Math.min(lines.length, 40);
+        const ar = await translate(lines[i]);
+        pairs.push([lines[i], ar]);
+      }
+      statusEl.hidden = true;
+      resEl.innerHTML = '<div class="block"><h3>النص والترجمة</h3>' +
+        pairs.map((p) => '<div class="ocr-pair"><div class="ocr-src" dir="auto">' + esc(p[0]) + '</div>' +
+          '<div class="ocr-ar" dir="rtl">' + (p[1] ? esc(p[1]) : '<span class="muted">مفيش ترجمة</span>') + '</div></div>').join('') +
+        '<div class="tr-note">الترجمة آلية وبتتحفظ على جهازك.</div></div>';
+    } catch (e) {
+      statusEl.hidden = true;
+      resEl.innerHTML = '<div class="note warn">القراءة فشلت (' + esc(e.message || e) + '). اتأكد إن فيه نت وجرّب تاني.</div>';
+    }
+    goEl.disabled = false;
+  });
+}
+
 /* ===== ROUTER ===== */
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -882,6 +1071,7 @@ async function route() {
   if (name === 'browse') { setActiveTab('browse'); return viewBrowse(params); }
   if (name === 'list') { setActiveTab('list'); return viewList(); }
   if (name === 'settings') { setActiveTab('settings'); return viewSettings(); }
+  if (name === 'tr') { setActiveTab('tr'); return viewTr(); }
   if (name === 'd') {
     setActiveTab('');
     const src = parts[1];
