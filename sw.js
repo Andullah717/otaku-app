@@ -1,5 +1,5 @@
 /* أوتاكو — service worker */
-const VERSION = 'otaku-v2';
+const VERSION = 'otaku-v3';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
