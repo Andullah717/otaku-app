@@ -1364,7 +1364,7 @@ async function viewTr() {
     '<div class="note info">اختار صورة صفحة مانجا أو رواية، والتطبيق يقرا النص منها ويترجمه عربي. القراءة بتحصل على جهازك بمحرك مفتوح (Tesseract) والترجمة من جوجل — من غير أي مفتاح ولا حساب.</div>' +
     '<div class="block"><h3>الصورة</h3>' +
       '<div class="field"><label for="ocr-lang">اللغة اللي في الصورة</label>' +
-        '<select id="ocr-lang"><option value="jpn">ياباني</option><option value="chi_sim">صيني (مبسط)</option><option value="chi_tra">صيني (تقليدي)</option><option value="kor">كوري</option><option value="eng">إنجليزي</option></select>' +
+        '<select id="ocr-lang"><option value="eng">إنجليزي</option><option value="chi_sim">صيني (مبسط)</option><option value="chi_tra">صيني (تقليدي)</option><option value="kor">كوري</option></select>' +
         '<div class="hint">اختار نفس لغة الصفحة. لو غلط، النص هيطلع حروف مبعثرة.</div></div>' +
       '<div class="field"><label for="ocr-file">صورة من تليفونك</label><input type="file" id="ocr-file" accept="image/*">' +
         '<div class="hint">بتتقري على جهازك ومش بتترفع لأي سيرفر.</div></div>' +
@@ -1508,6 +1508,14 @@ backBtn.addEventListener('click', () => {
 });
 
 window.addEventListener('hashchange', route);
+
+/* خزّن البيانات persistent عشان المتصفح ما يمسحهاش لو المساحة قلت */
+try {
+  if (navigator.storage && navigator.storage.persisted) {
+    navigator.storage.persisted().then(function (p) { if (!p && navigator.storage.persist) navigator.storage.persist(); }).catch(function () {});
+  }
+} catch (e) {}
+
 window.addEventListener('DOMContentLoaded', route);
 if (document.readyState !== 'loading') route();
 
@@ -1533,4 +1541,4 @@ if ('serviceWorker' in navigator) {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
-        }
+}
