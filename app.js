@@ -100,6 +100,7 @@ const FORMAT_AR = {
   MUSIC: 'موسيقى', MANGA: 'مانجا', NOVEL: 'رواية', ONE_SHOT: 'قصة قصيرة'
 };
 const STATUS_AR = { RELEASING: 'بيتنزل', FINISHED: 'خلص', NOT_YET_RELEASED: 'لسه', CANCELLED: 'اتلغى', HIATUS: 'واقف' };
+const TMDB_STATUS_AR = { 'Released': 'اتعرض', 'Post Production': 'بعد التصوير', 'In Production': 'بيتصور', 'Planned': 'مخطط', 'Rumored': 'كلام لسه', 'Canceled': 'اتلغى', 'Cancelled': 'اتلغى', 'Returning Series': 'مستمر', 'Ended': 'خلص', 'Pilot': 'حلقة تجريبية' };
 const COUNTRY_AR = { JP: 'ياباني', KR: 'كوري', CN: 'صيني', TW: 'تايواني' };
 
 function kindLabel(item) {
@@ -660,7 +661,7 @@ async function viewDetail(src, parts) {
     if (item.year) stats.push([item.year, 'السنة']);
     if (item.total) stats.push([item.total, item.unit === 'دقيقة' ? 'دقيقة' : item.unit]);
     else if (item.episodes) stats.push([item.episodes, 'حلقة']);
-    if (item.status || item.tmdbStatus) stats.push([STATUS_AR[item.status] || item.tmdbStatus, 'الحالة']);
+    if (item.status || item.tmdbStatus) stats.push([STATUS_AR[item.status] || TMDB_STATUS_AR[item.tmdbStatus] || item.tmdbStatus, 'الحالة']);
 
     let html = '';
     html += '<div class="hero">' +
@@ -1101,4 +1102,4 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   });
-}
+                     }
