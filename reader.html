@@ -546,7 +546,7 @@ function fetchBlob(target, referer, custom) {
   }
 
   /* ---------- المعالجة صفحة بصفحة ---------- */
-  function pageKey(chapterUrl, index) { return 'v4|' + chapterUrl + '|' + index; }
+  function pageKey(chapterUrl, index) { return 'v5|' + chapterUrl + '|' + index; }
 
   function loadPage(ctx, i) {
     var key = pageKey(ctx.chapterUrl, i);
@@ -2413,8 +2413,21 @@ function viewReader() {
         return lines.map(function (l) { return l.ws; });
       }
       var scale = (data && data.__scale) || 1;
+      var CHROME = { ads: 1, ad: 1, advertisement: 1, manga: 1, chapter: 1, dmca: 1, privacy: 1,
+        bookmark: 1, comment: 1, comments: 1, share: 1, download: 1, login: 1, signup: 1,
+        prev: 1, next: 1, menu: 1, home: 1, settings: 1, online: 1, english: 1, arabic: 1, tips: 1 };
+      function chromeWord(t) {
+        var k = String(t || '').toLowerCase().replace(/[^a-z]/g, '');
+        return CHROME[k] === 1;
+      }
+      function chromeText(t) {
+        if (/https?:\/\/|www\.|\.com\b|\.net\b|\.org\b/i.test(t)) return true;
+        var ws = String(t || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+        if (!ws.length) return true;
+        return ws.every(function (w) { return CHROME[w] === 1; });
+      }
       var words = ((data && data.words) || []).filter(function (w) {
-        return w && w.bbox && /[A-Za-z]{2,}/.test(String(w.text || '')) && (w.confidence || 0) >= 30;
+        return w && w.bbox && /[A-Za-z]{2,}/.test(String(w.text || '')) && (w.confidence || 0) >= 30 && !chromeWord(w.text);
       });
       if (!words.length) {
         words = ((data && data.lines) || []).filter(function (l) {
@@ -2451,6 +2464,7 @@ function viewReader() {
           return r.map(function (w) { return w.text; }).join(' ');
         }).join(' '));
         if ((text.match(/[A-Za-z]/g) || []).length < 3) return;
+        if (chromeText(text)) return;
         var bb = g.__bubble ? g.__bubble : unionBox(g);
         var conf = Math.round(g.reduce(function (a, w) { return a + (w.confidence || 0); }, 0) / Math.max(1, g.length));
         blocks.push({
@@ -2498,6 +2512,7 @@ function viewReader() {
           if (parts.length) ar = parts.join(' ');
         }
         blk.ar = ar ? String(ar).trim() : '';
+        if (!blk.ar && blk.conf < 55) continue;
         out.push(blk);
       }
       return out;
