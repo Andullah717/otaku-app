@@ -808,7 +808,7 @@ function fetchBlob(target, referer, custom) {
       var running = false;
       var doneCount = 0;
       var inflight = {};
-      for (var q = 0; q < total; q++) queue.push(q);
+      var AHEAD = 3;
 
       function pump() {
         if (running) return;
@@ -861,6 +861,7 @@ function fetchBlob(target, referer, custom) {
       }
 
       function ensurePage(i) {
+        if (i < 0 || i >= total) return;
         if (state.recs[i] || inflight[i]) return;
         var k = queue.indexOf(i);
         if (k > -1) queue.splice(k, 1);
@@ -868,10 +869,20 @@ function fetchBlob(target, referer, custom) {
         pump();
       }
 
+      function ensureWindow(i) {
+        ensurePage(i);
+        for (var k = 1; k < AHEAD; k++) {
+          var j = i + k;
+          if (j >= total || state.recs[j] || inflight[j]) continue;
+          if (queue.indexOf(j) === -1) queue.push(j);
+        }
+        pump();
+      }
+
       function gotoPage(n) {
         var i = Math.max(0, Math.min(total - 1, n));
         paintPage(i);
-        ensurePage(i);
+        ensureWindow(i);
       }
 
       el('rd-go').addEventListener('click', function () {
@@ -879,6 +890,8 @@ function fetchBlob(target, referer, custom) {
         if (!v) return;
         gotoPage(v - 1);
       });
+
+      ensureWindow(0);
     }
 
     function library() {
@@ -895,7 +908,7 @@ function fetchBlob(target, referer, custom) {
         Array.prototype.forEach.call(box.querySelectorAll('[data-clear]'), function (b) {
           b.addEventListener('click', function () {
             var u = b.getAttribute('data-clear');
-            I.idbDelPrefix('pages', u + '|').then(function () {
+            I.idbDelPrefix('pages', I.pageKey(u, '')).then(function () {
               return I.idbDelPrefix('chapters', u);
             }).then(function () { ctx.toast('اتمسح'); library(); });
           });
@@ -2460,4 +2473,4 @@ if (document.readyState !== 'loading') route();
 
 </script>
 </body>
-          </html>
+        </html>
