@@ -1056,52 +1056,111 @@ function renderOverlay(resEl, src, blocks) {
   resEl.innerHTML = '<div class="block"><h3>الترجمة على الصورة</h3>' +
     (weak ? '<div class="note warn">في فقاعات اتقرت بثقة ضعيفة. ده اللي طلع بالظبط — جرّب صورة أوضح أو قص الفقاعة لوحدها.</div>' : '') +
     '<div class="ov-wrap"><img id="ov-img" alt=""><div id="ov-layer"></div></div>' +
-    '<div class="actions"><button class="btn ghost" id="ov-toggle" type="button">إخفاء/إظهار العربية</button></div>' +
+    '<div class="ov-modes"><button class="btn ghost ov-mode" data-mode="src" type="button">الأصل</button><button class="btn ghost ov-mode is-on" data-mode="ar" type="button">عربي</button><button class="btn ghost ov-mode" data-mode="both" type="button">الاتنين</button></div>' +
     '<div class="tr-note">دوس على أي فقاعة تشوف النص الأصلي، ودوس تاني ترجع للعربي.</div>' +
     '<div class="tr-note">الترجمة آلية وبتتحفظ على جهازك.</div></div>';
 
+  let mode = 'ar';
   const img = mainEl.querySelector('#ov-img');
   const layer = mainEl.querySelector('#ov-layer');
   img.src = src;
 
+  function pct(v, total) { return (v / total) * 100; }
+
+  function splitChunks(text, weights) {
+    var words = String(text || '').split(/\s+/).filter(Boolean);
+    if (!words.length) return weights.map(function () { return ''; });
+    var n = weights.length;
+    var total = weights.reduce(function (a, b) { return a + b; }, 0) || n;
+    var out = [];
+    var idx = 0;
+    for (var i = 0; i < n; i++) {
+      var left = n - i;
+      var want = i === n - 1 ? words.length - idx : Math.round(words.length * (weights[i] / total));
+      want = Math.max(1, Math.min(want, words.length - idx - (left - 1)));
+      out.push(words.slice(idx, idx + want).join(' '));
+      idx += want;
+    }
+    return out;
+  }
+
   function place() {
     const nw = img.naturalWidth || 1;
     const nh = img.naturalHeight || 1;
-    layer.innerHTML = blocks.map((b, i) => {
-      const bb = b.bbox || {};
-      const l = (bb.x0 / nw) * 100;
-      const t = (bb.y0 / nh) * 100;
-      const w = Math.max(8, ((bb.x1 - bb.x0) / nw) * 100);
-      const h = Math.max(4, ((bb.y1 - bb.y0) / nh) * 100);
-      const pxH = Math.max(1, bb.y1 - bb.y0);
-      const fs = Math.max(9, Math.min(19, (pxH / Math.max(1, b.lineCount || 1)) * 0.5));
-      return '<div class="ov" data-i="' + i + '" style="left:' + l + '%;top:' + t + '%;width:' + w + '%;height:' + h + '%;font-size:' + fs + 'px">' + esc(b.ar || '') + '</div>';
-    }).join('');
-  }
-  function drawDebug() {
-    if (!/[?&]debug=1/.test(location.search)) return;
-    const nw = img.naturalWidth || 1;
-    const nh = img.naturalHeight || 1;
     let html = '';
-    blocks.forEach((b) => {
-      (b.rects || []).forEach((r) => {
-        html += '<div class="dbg" style="left:' + (r.x0 / nw) * 100 + '%;top:' + (r.y0 / nh) * 100 + '%;width:' + ((r.x1 - r.x0) / nw) * 100 + '%;height:' + ((r.y1 - r.y0) / nh) * 100 + '%"></div>';
+    blocks.forEach((b, bi) => {
+      let rs = (b.rects && b.rects.length) ? b.rects.slice() : (b.bbox ? [b.bbox] : []);
+      if (!rs.length) return;
+      rs.sort(function (a, c) { return a.y0 - c.y0; });
+      const weights = rs.map(function (r) { return Math.max(1, r.x1 - r.x0); });
+      const chunks = splitChunks(b.ar || '', rs);
+      rs.forEach(function (r, li) {
+        const h = Math.max(1, r.y1 - r.y0);
+        const nextY = (li + 1 < rs.length) ? rs[li + 1].y0 : (r.y1 + h * 0.6);
+        const gap = Math.max(0, nextY - r.y1);
+        html += '<div class="ov" data-b="' + bi + '" data-l="' + li + '"' +
+          ' data-top="' + pct(r.y0, nh) + '" data-h="' + pct(h, nh) + '"' +
+          ' data-next="' + pct(nextY, nh) + '" data-gap="' + pct(gap, nh) + '"' +
+          ' style="left:' + pct(r.x0, nw) + '%;top:' + pct(r.y0, nh) + '%;width:' + pct(r.x1 - r.x0, nw) + '%;height:' + pct(h, nh) + '%">' +
+          esc(chunks[li] || '') + '</div>';
       });
     });
-    layer.insertAdjacentHTML('beforeend', html);
+    layer.innerHTML = html;
+    fitBoxes();
+    setMode(mode);
   }
-  function fitBoxes() {
-    layer.querySelectorAll('.ov').forEach((el) => {
-      el.style.fontSize = '9px';
-      let fs = 9;
-      while (fs < 30 && el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) {
+
+  function fitOne(el) {
+    const hPct = parseFloat(el.getAttribute('data-h')) || 1;
+    const gPct = parseFloat(el.getAttribute('data-gap')) || 0;
+    el.style.height = hPct + '%';
+    let fs = 8;
+    el.style.fontSize = fs + 'px';
+    while (fs < 26 && el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) {
+      fs++;
+      el.style.fontSize = fs + 'px';
+    }
+    if (fs === 8) {
+      el.style.height = (hPct + gPct * 0.9) + '%';
+      fs = 8;
+      el.style.fontSize = fs + 'px';
+      while (fs < 26 && el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) {
         fs++;
         el.style.fontSize = fs + 'px';
       }
-      el.style.fontSize = Math.max(9, fs - 1) + 'px';
+    }
+    el.style.fontSize = Math.max(8, fs - 1) + 'px';
+  }
+
+  function fitBoxes() {
+    layer.querySelectorAll('.ov').forEach(fitOne);
+  }
+
+  function setMode(m) {
+    mode = m || 'ar';
+    layer.classList.toggle('ov-off', mode === 'src');
+    layer.classList.toggle('ov-both', mode === 'both');
+    layer.querySelectorAll('.ov').forEach(function (el) {
+      if (mode === 'both') {
+        const top = parseFloat(el.getAttribute('data-top')) || 0;
+        const h = parseFloat(el.getAttribute('data-h')) || 0;
+        const next = parseFloat(el.getAttribute('data-next')) || 0;
+        const belowTop = top + h;
+        el.style.top = (belowTop + h <= next ? belowTop : Math.max(0, top - h)) + '%';
+        el.style.height = h + '%';
+        el.style.fontSize = '';
+        el.style.fontSize = Math.max(8, Math.min(18, Math.round(el.clientHeight * 0.62))) + 'px';
+      } else {
+        el.style.top = (parseFloat(el.getAttribute('data-top')) || 0) + '%';
+        fitOne(el);
+      }
+    });
+    Array.prototype.forEach.call(mainEl.querySelectorAll('.ov-mode'), function (b) {
+      b.classList.toggle('is-on', b.getAttribute('data-mode') === mode);
     });
   }
-  function afterPlace() { fitBoxes(); drawDebug(); }
+
+  function afterPlace() { drawDebug(); }
   if (img.complete && img.naturalWidth) { place(); afterPlace(); }
   else img.addEventListener('load', function () { place(); afterPlace(); });
 
@@ -1113,8 +1172,9 @@ function renderOverlay(resEl, src, blocks) {
     ov.classList.toggle('ov-src');
     ov.textContent = ov.classList.contains('ov-src') ? b.text : (b.ar || '');
   });
-  const tg = mainEl.querySelector('#ov-toggle');
-  if (tg) tg.addEventListener('click', () => layer.classList.toggle('ov-off'));
+  Array.prototype.forEach.call(mainEl.querySelectorAll('.ov-mode'), (b) => {
+    b.addEventListener('click', () => setMode(b.getAttribute('data-mode')));
+  });
 }
 
 async function viewTr() {
