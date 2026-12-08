@@ -1105,7 +1105,7 @@ function renderOverlay(resEl, src, blocks) {
       rs.sort(function (a, c) { return a.y0 - c.y0; });
       const weights = rs.map(function (r) { return Math.max(1, r.x1 - r.x0); });
       const arText = String(b.ar || '').trim();
-      const chunks = splitChunks(arText, rs);
+      const chunks = splitChunks(arText, weights);
       const lineTexts = (b.lines || []).map(function (l) { return String((l && l.text) || '').trim(); });
       function boxText(li) {
         const own = String(chunks[li] || '').trim();
@@ -1285,7 +1285,7 @@ async function viewTr() {
           }
           if (parts.length) ar = parts.join(' ');
         }
-        out.push({ text: todo[i].text, ar: ar || todo[i].text, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length,
+        out.push({ text: todo[i].text, ar: ar || todo[i].text, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length, lines: todo[i].lines,
           rects: (todo[i].lines || []).map((l) => l.bbox).filter(Boolean) });
       }
       statusEl.hidden = true;
