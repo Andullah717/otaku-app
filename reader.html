@@ -548,7 +548,7 @@ function fetchBlob(target, referer, custom) {
   }
 
   /* ---------- المعالجة صفحة بصفحة ---------- */
-  function pageKey(chapterUrl, index) { return 'v6|' + chapterUrl + '|' + index; }
+  function pageKey(chapterUrl, index) { return 'v7|' + chapterUrl + '|' + index; }
 
   function loadPage(ctx, i) {
     var key = pageKey(ctx.chapterUrl, i);
@@ -811,6 +811,7 @@ function fetchBlob(target, referer, custom) {
       var doneCount = 0;
       var inflight = {};
       var AHEAD = 3;
+      var lastFlip = 0;
 
       function pump() {
         if (running) return;
@@ -823,7 +824,11 @@ function fetchBlob(target, referer, custom) {
       }
 
       function pageScale(i) {
-        return (i === state.current || i === state.current + 1) ? 2 : 1.5;
+        return 2;
+      }
+
+      function prefetchOn() {
+        return !!(ctx.settings && ctx.settings.geminiKey);
       }
 
       function runOne(i) {
@@ -872,11 +877,21 @@ function fetchBlob(target, referer, custom) {
       }
 
       function ensureWindow(i) {
+        var now = Date.now();
+        var fast = lastFlip && (now - lastFlip) < 4000;
+        lastFlip = now;
+        var pf = prefetchOn() && !fast;
+        queue = queue.filter(function (j) {
+          if (j === i) return true;
+          return pf && j > i && j <= i + AHEAD;
+        });
         ensurePage(i);
-        for (var k = 1; k < AHEAD; k++) {
-          var j = i + k;
-          if (j >= total || state.recs[j] || inflight[j]) continue;
-          if (queue.indexOf(j) === -1) queue.push(j);
+        if (pf) {
+          for (var k = 1; k <= AHEAD; k++) {
+            var j = i + k;
+            if (j >= total || state.recs[j] || inflight[j]) continue;
+            if (queue.indexOf(j) === -1) queue.push(j);
+          }
         }
         pump();
       }
@@ -2663,4 +2678,4 @@ if (document.readyState !== 'loading') route();
 
 </script>
 </body>
-  </html>
+    </html>
