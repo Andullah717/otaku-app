@@ -1003,6 +1003,96 @@ async function ocrImage(src, lang, onProgress) {
   return (res && res.data) || { text: '' };
 }
 
+
+function buildBlocks(data) {
+  const out = [];
+  const pushBlock = (lines) => {
+    const ls = (lines || []).filter((l) => (l.text || '').trim().length > 1);
+    if (!ls.length) return;
+    const text = ls.map((l) => l.text.trim()).join(' ').replace(/\s+/g, ' ').trim();
+    if (text.length < 2) return;
+    const bb = { x0: 1e9, y0: 1e9, x1: 0, y1: 0 };
+    let conf = 0;
+    ls.forEach((l) => {
+      const q = l.bbox || {};
+      if (q.x0 != null) bb.x0 = Math.min(bb.x0, q.x0);
+      if (q.y0 != null) bb.y0 = Math.min(bb.y0, q.y0);
+      if (q.x1 != null) bb.x1 = Math.max(bb.x1, q.x1);
+      if (q.y1 != null) bb.y1 = Math.max(bb.y1, q.y1);
+      conf += (l.confidence || 0);
+    });
+    if (bb.x0 === 1e9) return;
+    out.push({ text: text, conf: Math.round(conf / ls.length), bbox: bb, lines: ls });
+  };
+
+  if (Array.isArray(data.blocks) && data.blocks.length) {
+    data.blocks.forEach((b) => {
+      ((b.paragraphs) || []).forEach((p) => pushBlock(p.lines));
+    });
+  }
+  if (!out.length && Array.isArray(data.lines) && data.lines.length) {
+    const ls = data.lines.filter((l) => (l.text || '').trim().length > 1 && l.bbox);
+    ls.sort((a, b) => (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0));
+    let group = [];
+    let lastY1 = -1, avgH = 0;
+    ls.forEach((l) => {
+      const h = Math.max(1, l.bbox.y1 - l.bbox.y0);
+      avgH = avgH ? (avgH * 0.7 + h * 0.3) : h;
+      if (!group.length || (l.bbox.y0 - lastY1) < avgH * 1.2) {
+        group.push(l);
+      } else {
+        pushBlock(group);
+        group = [l];
+      }
+      lastY1 = l.bbox.y1;
+    });
+    pushBlock(group);
+  }
+  return out;
+}
+
+function renderOverlay(resEl, src, blocks) {
+  const weak = blocks.some((b) => (b.conf || 0) < 45);
+  resEl.innerHTML = '<div class="block"><h3>الترجمة على الصورة</h3>' +
+    (weak ? '<div class="note warn">في فقاعات اتقرت بثقة ضعيفة. ده اللي طلع بالظبط — جرّب صورة أوضح أو قص الفقاعة لوحدها.</div>' : '') +
+    '<div class="ov-wrap"><img id="ov-img" alt=""><div id="ov-layer"></div></div>' +
+    '<div class="actions"><button class="btn ghost" id="ov-toggle" type="button">إخفاء/إظهار العربية</button></div>' +
+    '<div class="tr-note">دوس على أي فقاعة تشوف النص الأصلي، ودوس تاني ترجع للعربي.</div>' +
+    '<div class="tr-note">الترجمة آلية وبتتحفظ على جهازك.</div></div>';
+
+  const img = mainEl.querySelector('#ov-img');
+  const layer = mainEl.querySelector('#ov-layer');
+  img.src = src;
+
+  function place() {
+    const nw = img.naturalWidth || 1;
+    const nh = img.naturalHeight || 1;
+    layer.innerHTML = blocks.map((b, i) => {
+      const bb = b.bbox || {};
+      const l = (bb.x0 / nw) * 100;
+      const t = (bb.y0 / nh) * 100;
+      const w = Math.max(8, ((bb.x1 - bb.x0) / nw) * 100);
+      const h = Math.max(4, ((bb.y1 - bb.y0) / nh) * 100);
+      const pxH = Math.max(1, bb.y1 - bb.y0);
+      const fs = Math.max(9, Math.min(19, (pxH / Math.max(1, b.lineCount || 1)) * 0.55));
+      return '<div class="ov" data-i="' + i + '" style="left:' + l + '%;top:' + t + '%;width:' + w + '%;min-height:' + h + '%;font-size:' + fs + 'px">' + esc(b.ar || '') + '</div>';
+    }).join('');
+  }
+  if (img.complete && img.naturalWidth) place();
+  else img.addEventListener('load', place);
+
+  layer.addEventListener('click', (e) => {
+    const ov = e.target.closest('.ov');
+    if (!ov) return;
+    const b = blocks[+ov.dataset.i];
+    if (!b) return;
+    ov.classList.toggle('ov-src');
+    ov.textContent = ov.classList.contains('ov-src') ? b.text : (b.ar || '');
+  });
+  const tg = mainEl.querySelector('#ov-toggle');
+  if (tg) tg.addEventListener('click', () => layer.classList.toggle('ov-off'));
+}
+
 async function viewTr() {
   setTitle('ترجمة صورة');
   mainEl.innerHTML =
@@ -1068,43 +1158,23 @@ async function viewTr() {
         if (m && m.status === 'recognizing text') statusEl.textContent = 'بيقرا الصورة… ' + Math.round((m.progress || 0) * 100) + '%';
         else if (m && m.status) statusEl.textContent = 'بيجهّز… ' + m.status;
       });
-      const all = (Array.isArray(data.lines) && data.lines.length)
-        ? data.lines.map((l) => ({ text: (l.text || '').trim(), conf: (l.confidence == null ? 100 : l.confidence) }))
-        : String(data.text || '').split('\n').map((l) => ({ text: l.trim(), conf: 100 }));
-      const usable = all.filter((l) => l.text.length > 1);
-      let sel = [], thr = 45;
-      const levels = [45, 30, 15, 0];
-      for (let k = 0; k < levels.length; k++) {
-        thr = levels[k];
-        sel = usable.filter((l) => l.conf >= thr);
-        if (sel.length >= Math.min(3, usable.length)) break;
-      }
-      const skipped = usable.length - sel.length;
-      const weak = thr < 45;
-      const overall = (typeof data.confidence === 'number') ? Math.round(data.confidence) : null;
-      const confs = sel.map((l) => l.conf);
-      const lines = sel.map((l) => l.text);
-      if (!lines.length) {
+      const blocks = buildBlocks(data);
+      const usable = blocks.filter((b) => b.text.length > 1);
+      if (!usable.length) {
         statusEl.hidden = true;
         resEl.innerHTML = '<div class="note warn">مفيش نص اتقرا. جرّب صورة أوضح، أو غيّر اللغة، أو قص الصفحة على الفقاعة.</div>';
         goEl.disabled = false;
         return;
       }
-      statusEl.textContent = 'بيترجم ' + lines.length + ' سطر…';
-      const pairs = [];
-      for (let i = 0; i < Math.min(lines.length, 40); i++) {
-        statusEl.textContent = 'بيترجم… ' + (i + 1) + ' / ' + Math.min(lines.length, 40);
-        const ar = await translate(lines[i]);
-        pairs.push([lines[i], ar]);
+      const todo = usable.slice(0, 25);
+      const out = [];
+      for (let i = 0; i < todo.length; i++) {
+        statusEl.textContent = 'بيترجم… ' + (i + 1) + ' / ' + todo.length;
+        const ar = await translate(todo[i].text);
+        out.push({ text: todo[i].text, ar: ar, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length });
       }
       statusEl.hidden = true;
-      resEl.innerHTML = '<div class="block"><h3>النص والترجمة</h3>' +
-        (weak ? '<div class="note warn">المحرك مش واثق في قراءة الصفحة دي' + (overall != null ? ' (ثقة ' + overall + '%)' : '') + '. ده اللي طلع بالظبط. جرّب تقص فقاعة واحدة أو صورة أوضح، أو غيّر لغة الصفحة.</div>' : '') +
-        (skipped ? '<div class="tr-note">اتشال ' + skipped + ' سطر مش مقروء خالص.</div>' : '') +
-        pairs.map((p, i) => '<div class="ocr-pair"><div class="ocr-src" dir="auto">' + esc(p[0]) + '</div>' +
-          '<div class="ocr-ar" dir="rtl">' + (p[1] ? esc(p[1]) : '<span class="muted">مفيش ترجمة</span>') + '</div>' +
-          (confs[i] != null && confs[i] < 45 ? '<div class="tr-note">قراءة غير مؤكدة</div>' : '') + '</div>').join('') +
-        '<div class="tr-note">الترجمة آلية وبتتحفظ على جهازك.</div></div>';
+      renderOverlay(resEl, src, out);
     } catch (e) {
       statusEl.hidden = true;
       const msg = String((e && e.message) || e);
