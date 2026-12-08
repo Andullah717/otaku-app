@@ -956,7 +956,7 @@ async function ocrImage(src, lang, onProgress) {
   });
   const res = await worker.recognize(src);
   await worker.terminate();
-  return (res && res.data && res.data.text) || '';
+  return (res && res.data) || { text: '' };
 }
 
 async function viewTr() {
@@ -1014,11 +1014,18 @@ async function viewTr() {
     statusEl.textContent = 'بيحمّل محرك القراءة… (أول مرة بس)';
     resEl.innerHTML = '';
     try {
-      const raw = await ocrImage(src, langEl.value, (m) => {
+      const data = await ocrImage(src, langEl.value, (m) => {
         if (m && m.status === 'recognizing text') statusEl.textContent = 'بيقرا الصورة… ' + Math.round((m.progress || 0) * 100) + '%';
         else if (m && m.status) statusEl.textContent = 'بيجهّز… ' + m.status;
       });
-      const lines = raw.split('\n').map((l) => l.trim()).filter((l) => l.length > 1);
+      let lines, skipped = 0;
+      if (Array.isArray(data.lines) && data.lines.length) {
+        const good = data.lines.filter((l) => (l.confidence == null ? 100 : l.confidence) >= 45);
+        skipped = data.lines.length - good.length;
+        lines = good.map((l) => (l.text || '').trim()).filter((l) => l.length > 1);
+      } else {
+        lines = (data.text || '').split('\n').map((l) => l.trim()).filter((l) => l.length > 1);
+      }
       if (!lines.length) {
         statusEl.hidden = true;
         resEl.innerHTML = '<div class="note warn">مفيش نص اتقرا. جرّب صورة أوضح، أو غيّر اللغة، أو قص الصفحة على الفقاعة.</div>';
@@ -1034,6 +1041,7 @@ async function viewTr() {
       }
       statusEl.hidden = true;
       resEl.innerHTML = '<div class="block"><h3>النص والترجمة</h3>' +
+        (skipped ? '<div class="tr-note">اتشال ' + skipped + ' سطر لأن المحرك مش متأكد إنه قراه صح.</div>' : '') +
         pairs.map((p) => '<div class="ocr-pair"><div class="ocr-src" dir="auto">' + esc(p[0]) + '</div>' +
           '<div class="ocr-ar" dir="rtl">' + (p[1] ? esc(p[1]) : '<span class="muted">مفيش ترجمة</span>') + '</div></div>').join('') +
         '<div class="tr-note">الترجمة آلية وبتتحفظ على جهازك.</div></div>';
