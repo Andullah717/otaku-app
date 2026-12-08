@@ -1025,14 +1025,22 @@ async function viewTr() {
         if (m && m.status === 'recognizing text') statusEl.textContent = 'بيقرا الصورة… ' + Math.round((m.progress || 0) * 100) + '%';
         else if (m && m.status) statusEl.textContent = 'بيجهّز… ' + m.status;
       });
-      let lines, skipped = 0;
-      if (Array.isArray(data.lines) && data.lines.length) {
-        const good = data.lines.filter((l) => (l.confidence == null ? 100 : l.confidence) >= 45);
-        skipped = data.lines.length - good.length;
-        lines = good.map((l) => (l.text || '').trim()).filter((l) => l.length > 1);
-      } else {
-        lines = (data.text || '').split('\n').map((l) => l.trim()).filter((l) => l.length > 1);
+      const all = (Array.isArray(data.lines) && data.lines.length)
+        ? data.lines.map((l) => ({ text: (l.text || '').trim(), conf: (l.confidence == null ? 100 : l.confidence) }))
+        : String(data.text || '').split('\n').map((l) => ({ text: l.trim(), conf: 100 }));
+      const usable = all.filter((l) => l.text.length > 1);
+      let sel = [], thr = 45;
+      const levels = [45, 30, 15, 0];
+      for (let k = 0; k < levels.length; k++) {
+        thr = levels[k];
+        sel = usable.filter((l) => l.conf >= thr);
+        if (sel.length >= Math.min(3, usable.length)) break;
       }
+      const skipped = usable.length - sel.length;
+      const weak = thr < 45;
+      const overall = (typeof data.confidence === 'number') ? Math.round(data.confidence) : null;
+      const confs = sel.map((l) => l.conf);
+      const lines = sel.map((l) => l.text);
       if (!lines.length) {
         statusEl.hidden = true;
         resEl.innerHTML = '<div class="note warn">مفيش نص اتقرا. جرّب صورة أوضح، أو غيّر اللغة، أو قص الصفحة على الفقاعة.</div>';
@@ -1048,9 +1056,11 @@ async function viewTr() {
       }
       statusEl.hidden = true;
       resEl.innerHTML = '<div class="block"><h3>النص والترجمة</h3>' +
-        (skipped ? '<div class="tr-note">اتشال ' + skipped + ' سطر لأن المحرك مش متأكد إنه قراه صح.</div>' : '') +
-        pairs.map((p) => '<div class="ocr-pair"><div class="ocr-src" dir="auto">' + esc(p[0]) + '</div>' +
-          '<div class="ocr-ar" dir="rtl">' + (p[1] ? esc(p[1]) : '<span class="muted">مفيش ترجمة</span>') + '</div></div>').join('') +
+        (weak ? '<div class="note warn">المحرك مش واثق في قراءة الصفحة دي' + (overall != null ? ' (ثقة ' + overall + '%)' : '') + '. ده اللي طلع بالظبط. جرّب تقص فقاعة واحدة أو صورة أوضح، أو غيّر لغة الصفحة.</div>' : '') +
+        (skipped ? '<div class="tr-note">اتشال ' + skipped + ' سطر مش مقروء خالص.</div>' : '') +
+        pairs.map((p, i) => '<div class="ocr-pair"><div class="ocr-src" dir="auto">' + esc(p[0]) + '</div>' +
+          '<div class="ocr-ar" dir="rtl">' + (p[1] ? esc(p[1]) : '<span class="muted">مفيش ترجمة</span>') + '</div>' +
+          (confs[i] != null && confs[i] < 45 ? '<div class="tr-note">قراءة غير مؤكدة</div>' : '') + '</div>').join('') +
         '<div class="tr-note">الترجمة آلية وبتتحفظ على جهازك.</div></div>';
     } catch (e) {
       statusEl.hidden = true;
@@ -1110,6 +1120,24 @@ if (document.readyState !== 'loading') route();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    let reloaded = false;
+    function reloadOnce() {
+      if (reloaded || sessionStorage.getItem('otaku.sw.reloaded') === '1') return;
+      reloaded = true;
+      sessionStorage.setItem('otaku.sw.reloaded', '1');
+      location.reload();
+    }
+    navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        if (!w) return;
+        w.addEventListener('statechange', () => {
+          if (w.state === 'installed' && navigator.serviceWorker.controller) reloadOnce();
+        });
+      });
+      reg.update().catch(() => {});
+    }).catch(() => {});
   });
 }
