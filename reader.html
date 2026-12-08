@@ -267,6 +267,8 @@ main { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; outline: none;
 #rd-ov.ov-off { display: none; }
 .rov { position: absolute; background: #fff; color: #111; border-radius: 4px; padding: 1px 4px; line-height: 1.15; direction: rtl; overflow: hidden; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; box-shadow: 0 0 0 1px rgba(0,0,0,.07); }
 #rd-ov.ov-both .rov { background: rgba(255,255,255,.86); }
+.rd-calls { font-size: 11px; opacity: .65; margin-inline-start: 10px; }
+.ocr-tag { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(0,0,0,.08); margin-inline-end: 6px; vertical-align: middle; }
 .rd-jump { display: flex; gap: 4px; align-items: center; }
 .rd-jump input { width: 58px; padding: 4px 6px; font-size: 12px; text-align: center; }
 .rd-modes { display: flex; gap: 4px; }
@@ -662,7 +664,7 @@ function fetchBlob(target, referer, custom) {
     function startReader(proxyBase) {
       bodyEl.innerHTML =
         '<div class="reader" id="rd-reader">' +
-          '<div class="reader-bar"><span id="rd-count">1 / ' + state.pages.length + '</span>' +
+          '<div class="reader-bar"><span><span id="rd-count">1 / ' + state.pages.length + '</span><span id="rd-calls" class="rd-calls"></span></span>' +
             '<span class="rd-jump"><input id="rd-jump" type="number" min="1" value="1" inputmode="numeric"><button class="btn ghost" id="rd-go" type="button">اذهب</button></span>' +
             '<span class="rd-modes"><button class="btn ghost rd-mode" data-mode="src" type="button">الأصل</button>' +
             '<button class="btn ghost rd-mode is-on" data-mode="ar" type="button">عربي</button>' +
@@ -778,7 +780,7 @@ function fetchBlob(target, referer, custom) {
         el('rd-ar').innerHTML = blocks.length
           ? blocks.map(function (b) {
               return '<div class="ocr-pair"><div class="ocr-src" dir="ltr">' + ctx.esc(b.text || '') + '</div>' +
-                '<div class="ocr-ar" dir="rtl">' + ctx.esc(b.ar || '') + '</div></div>';
+                '<div class="ocr-ar" dir="rtl">' + (b.mt ? '<span class="ocr-tag">آلي</span>' : '') + ctx.esc(b.ar || '') + '</div></div>';
             }).join('')
           : '<div class="tr-note">لسه بتترجم…</div>';
         drawOverlay(rec);
@@ -955,7 +957,7 @@ const LS = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} }
 };
 
-let settings = Object.assign({ tmdbKey: '', readerProxy: '' }, LS.get(SKEY, {}));
+let settings = Object.assign({ tmdbKey: '', geminiKey: '', readerProxy: '' }, LS.get(SKEY, {}));
 function saveSettings() { LS.set(SKEY, settings); }
 
 let myList = LS.get(LKEY, []);
@@ -1761,6 +1763,13 @@ async function viewSettings() {
       '<div class="actions"><button class="btn primary" id="savekey">حفظ</button><button class="btn" id="testkey">اختبر المفتاح</button></div>' +
       '<div id="keystate"></div>' +
     '</div>' +
+    '<div class="block"><h3>مفتاح Gemini (اختياري)</h3>' +
+      '<div class="field"><label for="gemkey">Google AI Studio API Key</label>' +
+      '<input id="gemkey" type="text" dir="ltr" placeholder="AIza..." value="' + esc(settings.geminiKey || '') + '" autocomplete="off" spellcheck="false">' +
+      '<div class="hint">المفتاح بيتحفظ على تليفونك بس، ومش بيتبعت لأي حد غير جوجل وقت الترجمة. لو حطيته، ترجمة الفصول بتبقى أدق بكتير لأن الموديل بيقرأ الجملة اللي جانبها؛ من غيره الترجمة المجانية زي ما هي.</div></div>' +
+      '<div class="actions"><button class="btn primary" id="savegem">حفظ المفتاح</button><button class="btn ghost" id="cleargem">امسح المفتاح</button></div>' +
+      '<div id="gemstate"><div class="hint">طلبات الترجمة اللي اتعملت: ' + geminiCalls() + '</div></div>' +
+    '</div>' +
     '<div class="block"><h3>البيانات والخصوصية</h3><p>قائمتك محفوظة على تليفونك بس (localStorage)، مفيش حساب ولا سيرفر بيستقبلها. آخر بيانات بتتخزن مؤقتًا عشان التطبيق يفتح أوفلاين.</p>' +
       '<div class="actions" style="margin-top:10px"><button class="btn ghost" id="clearcache">امسح الكاش</button></div></div>' +
     '<div class="block"><h3>تثبيت على التليفون</h3><p>أندرويد (كروم): من قائمة ⋮ اختار "إضافة إلى الشاشة الرئيسية".\nآيفون (سفاري): زر المشاركة ← "إضافة إلى الشاشة الرئيسية".</p></div>' +
@@ -1786,6 +1795,21 @@ async function viewSettings() {
     } catch (e) {
       st.innerHTML = '<div class="note warn">المفتاح مش شغال (' + esc(e.message) + '). اتأكد إنه مفتاح v3 من غير مسافات.</div>';
     }
+  });
+
+  document.getElementById('savegem').addEventListener('click', () => {
+    settings.geminiKey = document.getElementById('gemkey').value.trim();
+    saveSettings();
+    document.getElementById('gemstate').innerHTML = settings.geminiKey
+      ? '<div class="note ok">اتحفظ. ترجمة الفصول هتستخدم Gemini من دلوقتي. لو المفتاح غلط أو خلصت الحصة، الترجمة المجانية بترجع لوحدها.</div>'
+      : '<div class="hint">مفيش مفتاح، الترجمة المجانية زي ما هي.</div>';
+  });
+
+  document.getElementById('cleargem').addEventListener('click', () => {
+    settings.geminiKey = '';
+    saveSettings();
+    document.getElementById('gemkey').value = '';
+    document.getElementById('gemstate').innerHTML = '<div class="hint">المفتاح اتمسح، الترجمة المجانية زي ما هي.</div>';
   });
 
   document.getElementById('clearcache').addEventListener('click', () => { clearCache(); toast('الكاش اتمسح'); });
@@ -1839,6 +1863,46 @@ async function translate(text, tl) {
     await new Promise((r) => setTimeout(r, 900 + i * 1400));
   }
   return '';
+}
+
+const GCALLS = 'otaku.gemini.calls.v1';
+function geminiCalls() { return LS.get(GCALLS, 0) || 0; }
+function geminiBump() { const n = geminiCalls() + 1; LS.set(GCALLS, n); return n; }
+
+async function geminiTranslatePage(items, key) {
+  if (!key || !items || !items.length) return null;
+  const prompt =
+    'You translate manga speech bubbles into Modern Standard Arabic for an Egyptian reader.\n' +
+    'The input is a JSON array of the bubbles of one manga page in reading order. ' +
+    'Each item has id, text, before (the previous bubble) and after (the next bubble).\n' +
+    'The text comes from OCR and may contain reading errors: merged words, stray symbols, wrong letters. ' +
+    'Use before and after to repair obvious errors, then translate the repaired line.\n' +
+    'Reply with a JSON array only, same length, same ids: [{"id": 0, "ar": "..."}]. ' +
+    'Arabic inside ar only, no commentary, no transliteration, no Latin words unless the line has a name.\n\n' +
+    JSON.stringify(items);
+  const u = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=' +
+    encodeURIComponent(key);
+  const r = await fetch(u, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+    })
+  });
+  if (!r.ok) throw new Error('gemini ' + r.status);
+  const j = await r.json();
+  const parts = (((j.candidates || [])[0] || {}).content || {}).parts;
+  const raw = Array.isArray(parts) ? parts.map((x) => (x && x.text) || '').join('') : '';
+  const clean = raw.replace(/^\s*```(json)?/i, '').replace(/```\s*$/, '').trim();
+  if (!clean) return null;
+  const arr = JSON.parse(clean);
+  if (!Array.isArray(arr)) return null;
+  const map = {};
+  arr.forEach((o) => {
+    if (o && o.id != null && typeof o.ar === 'string' && o.ar.trim()) map[o.id] = o.ar.trim();
+  });
+  return map;
 }
 
 function bindDetailTranslate(item) {
@@ -2494,12 +2558,41 @@ function viewReader() {
         return (good / toks.length) >= 0.6;
       }
       var out = [];
+      var gemKey = (settings && settings.geminiKey) || '';
+      var gemMap = null;
+      if (gemKey) {
+        var items = [];
+        for (var gi = 0; gi < blocks.length && gi < 40; gi++) {
+          if (!readingOk(blocks[gi].text, blocks[gi].conf)) continue;
+          items.push({
+            id: gi,
+            text: blocks[gi].text,
+            before: gi > 0 ? blocks[gi - 1].text : '',
+            after: gi + 1 < blocks.length ? blocks[gi + 1].text : ''
+          });
+        }
+        if (items.length) {
+          try {
+            gemMap = await geminiTranslatePage(items, gemKey);
+            if (gemMap) {
+              var cc = document.getElementById('rd-calls');
+              if (cc) cc.textContent = 'طلبات الترجمة: ' + geminiBump();
+            }
+          } catch (e) { gemMap = null; }
+        }
+      }
       for (var i = 0; i < blocks.length && i < 40; i++) {
         var blk = blocks[i];
         if (!readingOk(blk.text, blk.conf)) {
           if (blk.conf < 55) continue;
           blk.ar = '';
           blk.low = true;
+          out.push(blk);
+          continue;
+        }
+        if (gemMap && gemMap[i]) {
+          blk.ar = gemMap[i];
+          blk.ai = true;
           out.push(blk);
           continue;
         }
@@ -2513,6 +2606,7 @@ function viewReader() {
           if (parts.length) ar = parts.join(' ');
         }
         blk.ar = ar ? String(ar).trim() : '';
+        if (gemKey) blk.mt = true;
         if (!blk.ar && blk.conf < 55) continue;
         out.push(blk);
       }
@@ -2569,4 +2663,4 @@ if (document.readyState !== 'loading') route();
 
 </script>
 </body>
-    </html>
+  </html>
