@@ -1094,6 +1094,7 @@ function renderOverlay(resEl, src, blocks) {
   }
 
   function place() {
+    let fallbackCount = 0;
     const nw = img.naturalWidth || 1;
     const nh = img.naturalHeight || 1;
     let html = '';
@@ -1103,7 +1104,16 @@ function renderOverlay(resEl, src, blocks) {
       if (!rs.length) return;
       rs.sort(function (a, c) { return a.y0 - c.y0; });
       const weights = rs.map(function (r) { return Math.max(1, r.x1 - r.x0); });
-      const chunks = splitChunks(b.ar || '', rs);
+      const arText = String(b.ar || '').trim();
+      const chunks = splitChunks(arText, rs);
+      const lineTexts = (b.lines || []).map(function (l) { return String((l && l.text) || '').trim(); });
+      function boxText(li) {
+        const own = String(chunks[li] || '').trim();
+        if (own) return own;
+        const src = String(lineTexts[li] || '').trim();
+        if (src) { fallbackCount++; return src; }
+        return arText;
+      }
       rs.forEach(function (r, li) {
         const h = Math.max(1, r.y1 - r.y0);
         const nextY = (li + 1 < rs.length) ? rs[li + 1].y0 : (r.y1 + h * 0.6);
@@ -1112,10 +1122,11 @@ function renderOverlay(resEl, src, blocks) {
           ' data-top="' + pct(r.y0, nh) + '" data-h="' + pct(h, nh) + '"' +
           ' data-next="' + pct(nextY, nh) + '" data-gap="' + pct(gap, nh) + '"' +
           ' style="left:' + pct(r.x0, nw) + '%;top:' + pct(r.y0, nh) + '%;width:' + pct(r.x1 - r.x0, nw) + '%;height:' + pct(h, nh) + '%">' +
-          esc(chunks[li] || '') + '</div>';
+          esc(boxText(li)) + '</div>';
       });
     });
     layer.innerHTML = html;
+    window.__ovFallback = fallbackCount;
     fitBoxes();
     setMode(mode);
   }
@@ -1264,7 +1275,16 @@ async function viewTr() {
       const out = [];
       for (let i = 0; i < todo.length; i++) {
         statusEl.textContent = 'بيترجم… ' + (i + 1) + ' / ' + todo.length;
-        const ar = await translate(todo[i].text);
+        let ar = await translate(todo[i].text);
+        if (!ar || !String(ar).trim() || String(ar).trim() === String(todo[i].text).trim()) {
+          const parts = [];
+          const ls = todo[i].lines || [];
+          for (let k = 0; k < ls.length; k++) {
+            const one = await translate(String((ls[k] && ls[k].text) || '').trim());
+            if (one && String(one).trim()) parts.push(String(one).trim());
+          }
+          if (parts.length) ar = parts.join(' ');
+        }
         out.push({ text: todo[i].text, ar: ar || todo[i].text, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length,
           rects: (todo[i].lines || []).map((l) => l.bbox).filter(Boolean) });
       }
