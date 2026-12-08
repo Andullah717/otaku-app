@@ -546,7 +546,7 @@ function fetchBlob(target, referer, custom) {
   }
 
   /* ---------- المعالجة صفحة بصفحة ---------- */
-  function pageKey(chapterUrl, index) { return chapterUrl + '|' + index; }
+  function pageKey(chapterUrl, index) { return 'v3|' + chapterUrl + '|' + index; }
 
   function loadPage(ctx, i) {
     var key = pageKey(ctx.chapterUrl, i);
@@ -738,21 +738,18 @@ function fetchBlob(target, referer, custom) {
         var nh = img.naturalHeight;
         var html = '';
         blocks.forEach(function (b) {
-          var ar = String(b.ar || '').trim();
+          var ar = String(b.ar || '').trim() || String(b.text || '').trim();
           if (!ar) return;
-          var rs = (b.rects && b.rects.length) ? b.rects.slice() : (b.bbox ? [b.bbox] : []);
-          if (!rs.length) return;
-          rs.sort(function (a, c) { return a.y0 - c.y0; });
-          var w = rs.map(function (r) { return Math.max(1, r.x1 - r.x0); });
-          var parts = chunkText(ar, w);
-          var lt = (b.lines || []).map(function (l) { return String((l && l.text) || '').trim(); });
-          rs.forEach(function (r, li) {
-            var own = String(parts[li] || '').trim() || String(lt[li] || '').trim() || ar;
-            var h = Math.max(1, r.y1 - r.y0);
-            html += '<div class="rov" data-top="' + pct(r.y0, nh) + '" data-h="' + pct(h, nh) + '"' +
-              ' style="left:' + pct(r.x0, nw) + '%;top:' + pct(r.y0, nh) + '%;width:' + pct(r.x1 - r.x0, nw) + '%;height:' + pct(h, nh) + '%">' +
-              ctx.esc(own) + '</div>';
-          });
+          var bb = b.bbox;
+          if (!bb) return;
+          var padX = Math.max(2, (bb.x1 - bb.x0) * 0.05);
+          var padY = Math.max(2, (bb.y1 - bb.y0) * 0.14);
+          var x0 = Math.max(0, bb.x0 - padX), y0 = Math.max(0, bb.y0 - padY);
+          var x1 = Math.min(nw, bb.x1 + padX), y1 = Math.min(nh, bb.y1 + padY);
+          var w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+          html += '<div class="rov" data-top="' + pct(y0, nh) + '" data-h="' + pct(h, nh) + '"' +
+            ' style="left:' + pct(x0, nw) + '%;top:' + pct(y0, nh) + '%;width:' + pct(w, nw) + '%;height:' + pct(h, nh) + '%">' +
+            ctx.esc(ar) + '</div>';
         });
         layer.innerHTML = html;
         applyMode();
@@ -855,7 +852,9 @@ function fetchBlob(target, referer, custom) {
 
       function ensurePage(i) {
         if (state.recs[i] || inflight[i]) return;
-        if (queue.indexOf(i) === -1) queue.unshift(i);
+        var k = queue.indexOf(i);
+        if (k > -1) queue.splice(k, 1);
+        queue.unshift(i);
         pump();
       }
 
@@ -1908,6 +1907,41 @@ function tessEnv() {
 
 async function ensureTesseract() { await tessEnv(); }
 
+function prepOcrImage(src) {
+  return new Promise((resolve) => {
+    const done = (v) => resolve(v);
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth, h = img.naturalHeight;
+          if (!w || !h) return done({ canvas: null, scale: 1 });
+          const cap = 3200;
+          const scale = Math.max(1, Math.min(2, cap / Math.max(w, h)));
+          if (scale <= 1.02) return done({ canvas: null, scale: 1 });
+          const cv = document.createElement('canvas');
+          cv.width = Math.round(w * scale);
+          cv.height = Math.round(h * scale);
+          const g = cv.getContext('2d');
+          g.imageSmoothingEnabled = true;
+          g.imageSmoothingQuality = 'high';
+          g.drawImage(img, 0, 0, cv.width, cv.height);
+          const id = g.getImageData(0, 0, cv.width, cv.height);
+          const d = id.data;
+          for (let i = 0; i < d.length; i += 4) {
+            const v = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0;
+            d[i] = v; d[i + 1] = v; d[i + 2] = v;
+          }
+          g.putImageData(id, 0, 0);
+          done({ canvas: cv, scale: scale });
+        } catch (e) { done({ canvas: null, scale: 1 }); }
+      };
+      img.onerror = () => done({ canvas: null, scale: 1 });
+      img.src = src;
+    } catch (e) { done({ canvas: null, scale: 1 }); }
+  });
+}
+
 async function ocrImage(src, lang, onProgress) {
   const env = await tessEnv();
   const worker = await Tesseract.createWorker(lang, 1, {
@@ -1917,9 +1951,13 @@ async function ocrImage(src, lang, onProgress) {
     gzip: env.gzip,
     logger: onProgress || function () {}
   });
-  const res = await worker.recognize(src);
+  await worker.setParameters({ tessedit_pageseg_mode: '3' });
+  const prep = await prepOcrImage(src);
+  const res = await worker.recognize(prep.canvas || src);
   await worker.terminate();
-  return (res && res.data) || { text: '' };
+  const data = (res && res.data) || { text: '' };
+  data.__scale = prep.scale || 1;
+  return data;
 }
 
 
@@ -2239,32 +2277,105 @@ function viewReader() {
           .replace(/\s{2,}/g, ' ')
           .trim();
       }
-      var blocks = buildBlocks(data);
+      function hOf(w) { return Math.max(1, w.bbox.y1 - w.bbox.y0); }
+      function unionBox(ws) {
+        var b = { x0: 1e9, y0: 1e9, x1: 0, y1: 0 };
+        ws.forEach(function (w) {
+          b.x0 = Math.min(b.x0, w.bbox.x0); b.y0 = Math.min(b.y0, w.bbox.y0);
+          b.x1 = Math.max(b.x1, w.bbox.x1); b.y1 = Math.max(b.y1, w.bbox.y1);
+        });
+        return b;
+      }
+      function clusterWords(words) {
+        var n = words.length;
+        var par = [];
+        for (var i = 0; i < n; i++) par.push(i);
+        function find(i) { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; }
+        function uni(a, b) { a = find(a); b = find(b); if (a !== b) par[a] = b; }
+        for (var a = 0; a < n; a++) {
+          for (var c = a + 1; c < n; c++) {
+            var A = words[a].bbox, B = words[c].bbox;
+            var vOv = Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0);
+            var hOv = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0);
+            var avgH = (hOf(words[a]) + hOf(words[c])) / 2;
+            var minH = Math.min(hOf(words[a]), hOf(words[c]));
+            var wMin = Math.min(A.x1 - A.x0, B.x1 - B.x0);
+            if (vOv > 0.5 * minH && -hOv < 0.9 * avgH) { uni(a, c); continue; }
+            if (hOv > 0.35 * wMin && -vOv < 1.5 * avgH) { uni(a, c); continue; }
+          }
+        }
+        var map = {}, out = [];
+        for (var k = 0; k < n; k++) {
+          var r = find(k);
+          if (!map[r]) { map[r] = []; out.push(map[r]); }
+          map[r].push(words[k]);
+        }
+        return out;
+      }
+      function wordsToLines(ws) {
+        var sorted = ws.slice().sort(function (a, b) { return (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0); });
+        var lines = [];
+        sorted.forEach(function (w) {
+          var yc = (w.bbox.y0 + w.bbox.y1) / 2;
+          var hit = null;
+          for (var i = 0; i < lines.length; i++) {
+            if (Math.abs(lines[i].yc - yc) < 0.6 * hOf(w)) { hit = lines[i]; break; }
+          }
+          if (!hit) { hit = { yc: yc, ws: [] }; lines.push(hit); }
+          hit.ws.push(w);
+        });
+        lines.forEach(function (l) { l.ws.sort(function (a, b) { return a.bbox.x0 - b.bbox.x0; }); });
+        lines.sort(function (a, b) { return a.yc - b.yc; });
+        return lines.map(function (l) { return l.ws; });
+      }
+      var scale = (data && data.__scale) || 1;
+      var words = ((data && data.words) || []).filter(function (w) {
+        return w && w.bbox && /[A-Za-z]{2,}/.test(String(w.text || '')) && (w.confidence || 0) >= 30;
+      });
+      if (!words.length) {
+        words = ((data && data.lines) || []).filter(function (l) {
+          return l && l.bbox && /[A-Za-z]{2,}/.test(String(l.text || ''));
+        }).map(function (l) { return { text: l.text, confidence: l.confidence || 60, bbox: l.bbox }; });
+      }
+      var groups = clusterWords(words);
+      var blocks = [];
+      groups.forEach(function (g) {
+        var rows = wordsToLines(g);
+        var text = cleanLine(rows.map(function (r) {
+          return r.map(function (w) { return w.text; }).join(' ');
+        }).join(' '));
+        if ((text.match(/[A-Za-z]/g) || []).length < 3) return;
+        var bb = unionBox(g);
+        var conf = Math.round(g.reduce(function (a, w) { return a + (w.confidence || 0); }, 0) / Math.max(1, g.length));
+        blocks.push({
+          text: text,
+          conf: conf,
+          bbox: { x0: bb.x0 / scale, y0: bb.y0 / scale, x1: bb.x1 / scale, y1: bb.y1 / scale },
+          rects: rows.map(function (r) {
+            var u = unionBox(r);
+            return { x0: u.x0 / scale, y0: u.y0 / scale, x1: u.x1 / scale, y1: u.y1 / scale };
+          }),
+          lines: rows.map(function (r) {
+            var u = unionBox(r);
+            return { text: cleanLine(r.map(function (w) { return w.text; }).join(' ')), bbox: { x0: u.x0 / scale, y0: u.y0 / scale, x1: u.x1 / scale, y1: u.y1 / scale } };
+          })
+        });
+      });
+      blocks.sort(function (a, b) { return (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0); });
       var out = [];
-      var n = 0;
-      for (var i = 0; i < blocks.length && n < 60; i++) {
+      for (var i = 0; i < blocks.length && i < 40; i++) {
         var blk = blocks[i];
-        var text = cleanLine(blk.text);
-        if (text.length < 2) continue;
-        var ar = await translate(text);
-        if (!ar || !String(ar).trim() || String(ar).trim() === text) {
+        var ar = await translate(blk.text);
+        if (!ar || !String(ar).trim() || String(ar).trim() === blk.text) {
           var parts = [];
-          var ls = blk.lines || [];
-          for (var k = 0; k < ls.length; k++) {
-            var one = await translate(cleanLine(ls[k].text));
+          for (var k = 0; k < blk.lines.length; k++) {
+            var one = await translate(blk.lines[k].text);
             if (one && String(one).trim()) parts.push(String(one).trim());
           }
           if (parts.length) ar = parts.join(' ');
         }
-        out.push({
-          text: text,
-          ar: ar || '',
-          conf: blk.conf,
-          bbox: blk.bbox,
-          rects: (blk.lines || []).map(function (l) { return l.bbox; }).filter(Boolean),
-          lines: (blk.lines || []).map(function (l) { return { text: cleanLine(l.text), bbox: l.bbox }; })
-        });
-        n++;
+        blk.ar = ar ? String(ar).trim() : '';
+        out.push(blk);
       }
       return out;
     }
@@ -2319,4 +2430,4 @@ if (document.readyState !== 'loading') route();
 
 </script>
 </body>
-  </html>
+    </html>
