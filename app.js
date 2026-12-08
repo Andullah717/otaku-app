@@ -1090,7 +1090,18 @@ function renderOverlay(resEl, src, blocks) {
     });
     layer.insertAdjacentHTML('beforeend', html);
   }
-  function afterPlace() { drawDebug(); }
+  function fitBoxes() {
+    layer.querySelectorAll('.ov').forEach((el) => {
+      el.style.fontSize = '9px';
+      let fs = 9;
+      while (fs < 30 && el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) {
+        fs++;
+        el.style.fontSize = fs + 'px';
+      }
+      el.style.fontSize = Math.max(9, fs - 1) + 'px';
+    });
+  }
+  function afterPlace() { fitBoxes(); drawDebug(); }
   if (img.complete && img.naturalWidth) { place(); afterPlace(); }
   else img.addEventListener('load', function () { place(); afterPlace(); });
 
