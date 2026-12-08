@@ -950,7 +950,7 @@ async function ocrImage(src, lang, onProgress) {
   await ensureTesseract();
   const worker = await Tesseract.createWorker(lang, 1, {
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/dist/worker.min.js',
-    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/node_modules/tesseract.js-core',
+    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0',
     langPath: 'https://tessdata.projectnaptha.com/4.0.0',
     logger: onProgress || function () {}
   });
