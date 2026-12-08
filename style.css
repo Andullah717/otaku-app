@@ -226,13 +226,13 @@ main { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; outline: none;
 .ov-wrap img { display: block; max-width: 100%; margin: 0 auto; }
 #ov-layer { position: absolute; inset: 0; }
 #ov-layer.ov-off { opacity: 0; pointer-events: none; }
-.ov { position: absolute; background: rgba(255,255,255,.93); color: #111; border-radius: 4px; padding: 1px 4px; line-height: 1.15; direction: rtl; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.07); cursor: pointer; }
+.ov { position: absolute; background: #fff; color: #111; border-radius: 4px; padding: 1px 4px; line-height: 1.15; direction: rtl; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.07); cursor: pointer; }
 .ov.ov-src { background: rgba(255,244,200,.97); direction: ltr; text-align: left; }
 
 .ov { box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; }
 .dbg { position: absolute; border: 1px solid rgba(255,0,0,.85); box-sizing: border-box; pointer-events: none; }
 
-#ov-layer.ov-both .ov { background: rgba(255,255,255,.95); }
+#ov-layer.ov-both .ov { background: rgba(255,255,255,.86); }
 .ov-modes { display: flex; gap: 8px; margin: 12px 0; }
 .ov-modes .btn { flex: 1; }
 .ov-mode.is-on { background: var(--accent); color: #fff; border-color: var(--accent); }
