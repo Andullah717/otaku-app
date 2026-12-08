@@ -1072,10 +1072,9 @@ function renderOverlay(resEl, src, blocks) {
       const l = (bb.x0 / nw) * 100;
       const t = (bb.y0 / nh) * 100;
       const w = Math.max(8, ((bb.x1 - bb.x0) / nw) * 100);
-      const h = Math.max(4, ((bb.y1 - bb.y0) / nh) * 100);
       const pxH = Math.max(1, bb.y1 - bb.y0);
       const fs = Math.max(9, Math.min(19, (pxH / Math.max(1, b.lineCount || 1)) * 0.55));
-      return '<div class="ov" data-i="' + i + '" style="left:' + l + '%;top:' + t + '%;width:' + w + '%;min-height:' + h + '%;font-size:' + fs + 'px">' + esc(b.ar || '') + '</div>';
+      return '<div class="ov" data-i="' + i + '" style="left:' + l + '%;top:' + t + '%;width:' + w + '%;font-size:' + fs + 'px">' + esc(b.ar || '') + '</div>';
     }).join('');
   }
   if (img.complete && img.naturalWidth) place();
