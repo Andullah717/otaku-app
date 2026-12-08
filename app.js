@@ -930,7 +930,23 @@ function bindDetailTranslate(item) {
 
 /* ===== IMAGE OCR + TRANSLATION ===== */
 const TESS_VER = '5.1.1';
-let tessLoading = null;
+const TESS_LIB = [
+  'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/dist/tesseract.min.js',
+  'https://unpkg.com/tesseract.js@' + TESS_VER + '/dist/tesseract.min.js'
+];
+const TESS_WORKER = [
+  'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/dist/worker.min.js',
+  'https://unpkg.com/tesseract.js@' + TESS_VER + '/dist/worker.min.js'
+];
+const TESS_CORE = [
+  'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0',
+  'https://unpkg.com/tesseract.js-core@5.1.0'
+];
+const TESS_LANG = [
+  { base: 'https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main', gzip: false, probe: '/eng.traineddata' },
+  { base: 'https://tessdata.projectnaptha.com/4.0.0', gzip: true, probe: '/eng.traineddata.gz' }
+];
+
 function loadScriptOnce(src) {
   return new Promise((res, rej) => {
     const ex = document.querySelector('script[data-src="' + src + '"]');
@@ -938,21 +954,48 @@ function loadScriptOnce(src) {
     const s = document.createElement('script');
     s.src = src; s.dataset.src = src; s.async = true;
     s.onload = () => { s.dataset.done = '1'; res(); };
-    s.onerror = () => rej(new Error('مش قادر يحمّل محرك القراءة'));
+    s.onerror = () => rej(new Error('script'));
     document.head.appendChild(s);
   });
 }
-async function ensureTesseract() {
-  if (window.Tesseract) return;
-  if (!tessLoading) tessLoading = loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/dist/tesseract.min.js');
-  await tessLoading;
+
+async function reachable(u) {
+  try { const r = await fetch(u, { method: 'HEAD', mode: 'cors' }); if (r.ok) return true; } catch (e) {}
+  try { const r = await fetch(u, { mode: 'cors', headers: { Range: 'bytes=0-0' } }); return r.ok || r.status === 206; } catch (e) { return false; }
 }
+
+async function firstOk(list, probeFor, label) {
+  for (let i = 0; i < list.length; i++) {
+    if (await reachable(probeFor(list[i]))) return list[i];
+  }
+  throw new Error('مش قادر يحمّل ' + label + ' من أي سيرفر');
+}
+
+let tessEnvPromise = null;
+function tessEnv() {
+  if (tessEnvPromise) return tessEnvPromise;
+  tessEnvPromise = (async () => {
+    for (let i = 0; i < TESS_LIB.length; i++) {
+      try { await loadScriptOnce(TESS_LIB[i]); if (window.Tesseract) break; } catch (e) {}
+    }
+    if (!window.Tesseract) throw new Error('مش قادر يحمّل محرك القراءة (tesseract.min.js)');
+    const workerPath = await firstOk(TESS_WORKER, (x) => x, 'ملف العامل (worker.min.js)');
+    const corePath = await firstOk(TESS_CORE, (x) => x + '/tesseract-core-simd.wasm.js', 'نواة القراءة (wasm)');
+    const lang = await firstOk(TESS_LANG, (x) => x.base + x.probe, 'بيانات اللغة');
+    return { workerPath: workerPath, corePath: corePath, langPath: lang.base, gzip: lang.gzip };
+  })().catch((e) => { tessEnvPromise = null; throw e; });
+  return tessEnvPromise;
+}
+
+async function ensureTesseract() { await tessEnv(); }
+
 async function ocrImage(src, lang, onProgress) {
-  await ensureTesseract();
+  const env = await tessEnv();
   const worker = await Tesseract.createWorker(lang, 1, {
-    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VER + '/dist/worker.min.js',
-    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0',
-    langPath: 'https://tessdata.projectnaptha.com/4.0.0',
+    workerPath: env.workerPath,
+    corePath: env.corePath,
+    langPath: env.langPath,
+    gzip: env.gzip,
     logger: onProgress || function () {}
   });
   const res = await worker.recognize(src);
@@ -1065,6 +1108,11 @@ async function viewTr() {
     } catch (e) {
       statusEl.hidden = true;
       const msg = String((e && e.message) || e);
+      if (/^مش قادر/.test(msg)) {
+        resEl.innerHTML = '<div class="note warn">' + esc(msg) + '. جرّب تاني بعد شوية، ولو كل مرة بيحصل كده قوللي.</div>';
+        goEl.disabled = false;
+        return;
+      }
       const blocked = /NetworkError|Load failed|Failed to fetch|NetworkError|CORS|importScripts/i.test(msg);
       resEl.innerHTML = blocked
         ? '<div class="note warn">القراءة اتوقفت عند تحميل حاجة من برّه. أغلب السبب إن الموقع مانع القراءة من تطبيق تاني (CORS) أو محرك القراءة نفسه مش بيتحمّل. جرّب صورة من تليفونك بدل الرابط، واتأكد إن النت شغال.</div>'
