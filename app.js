@@ -1001,11 +1001,17 @@ async function viewTr() {
     let src = picked;
     if (!src && urlEl.value.trim()) {
       const u = urlEl.value.trim();
+      let b = null;
       try {
-        const r = await fetch(u);
-        const b = await r.blob();
-        src = URL.createObjectURL(b);
-      } catch (e) { src = u; }
+        const r = await fetch(u, { mode: 'cors' });
+        if (!r.ok) throw new Error('http ' + r.status);
+        b = await r.blob();
+        if (!/^image\//.test(b.type || '')) throw new Error('notimg');
+      } catch (e) {
+        resEl.innerHTML = '<div class="note warn">الرابط ده مش متقرؤ من التطبيق. أغلب المواقع بتمنع تطبيق على نطاق تاني إنه يقرا صورها (حماية اسمها CORS)، والمتصفح بيدي نفس رسالة "مفيش نت" في الحالة دي.<br>الحل: نزّل الصورة على تليفونك واختارها من "صورة من تليفونك"، أو جرّب رابط صورة من موقع بيسمح بالقراءة.</div>';
+        return;
+      }
+      src = URL.createObjectURL(b);
       prevEl.hidden = false;
       prevEl.innerHTML = '<img alt="الصورة" src="' + esc(src) + '">';
     }
@@ -1048,7 +1054,11 @@ async function viewTr() {
         '<div class="tr-note">الترجمة آلية وبتتحفظ على جهازك.</div></div>';
     } catch (e) {
       statusEl.hidden = true;
-      resEl.innerHTML = '<div class="note warn">القراءة فشلت (' + esc(e.message || e) + '). اتأكد إن فيه نت وجرّب تاني.</div>';
+      const msg = String((e && e.message) || e);
+      const blocked = /NetworkError|Load failed|Failed to fetch|NetworkError|CORS|importScripts/i.test(msg);
+      resEl.innerHTML = blocked
+        ? '<div class="note warn">القراءة اتوقفت عند تحميل حاجة من برّه. أغلب السبب إن الموقع مانع القراءة من تطبيق تاني (CORS) أو محرك القراءة نفسه مش بيتحمّل. جرّب صورة من تليفونك بدل الرابط، واتأكد إن النت شغال.</div>'
+        : '<div class="note warn">القراءة فشلت (' + esc(msg) + '). جرّب تاني.</div>';
     }
     goEl.disabled = false;
   });
@@ -1102,4 +1112,4 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   });
-                     }
+}
