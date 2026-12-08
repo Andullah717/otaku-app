@@ -812,6 +812,7 @@ function fetchBlob(target, referer, custom) {
       var inflight = {};
       var AHEAD = 3;
       var lastFlip = 0;
+      var idleTimer = 0;
 
       function pump() {
         if (running) return;
@@ -850,7 +851,7 @@ function fetchBlob(target, referer, custom) {
           if (!window.__rdTimes) window.__rdTimes = [];
           window.__rdTimes.push({ i: i, ms: Date.now() - t0, scale: sc });
           paintProgress();
-          if (i === state.current) paintPage(i);
+          if (i === state.current) { paintPage(i); maybePrefetch(); }
           pump();
         }).catch(function (err) {
           inflight[i] = false;
@@ -876,24 +877,26 @@ function fetchBlob(target, referer, custom) {
         pump();
       }
 
-      function ensureWindow(i) {
-        var now = Date.now();
-        var fast = lastFlip && (now - lastFlip) < 4000;
-        lastFlip = now;
-        var pf = prefetchOn() && !fast;
-        queue = queue.filter(function (j) {
-          if (j === i) return true;
-          return pf && j > i && j <= i + AHEAD;
-        });
-        ensurePage(i);
-        if (pf) {
-          for (var k = 1; k <= AHEAD; k++) {
-            var j = i + k;
-            if (j >= total || state.recs[j] || inflight[j]) continue;
-            if (queue.indexOf(j) === -1) queue.push(j);
-          }
+      function maybePrefetch() {
+        if (!prefetchOn()) return;
+        if (Date.now() - lastFlip < 3000) return;
+        var base = state.current;
+        for (var k = 1; k <= AHEAD; k++) {
+          var j = base + k;
+          if (j >= total || state.recs[j] || inflight[j]) continue;
+          if (queue.indexOf(j) === -1) queue.push(j);
         }
         pump();
+      }
+
+      function ensureWindow(i) {
+        lastFlip = Date.now();
+        queue = queue.filter(function (j) { return j === i; });
+        ensurePage(i);
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(function () {
+          if (state.current === i) maybePrefetch();
+        }, 3500);
       }
 
       function gotoPage(n) {
