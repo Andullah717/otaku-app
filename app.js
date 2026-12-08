@@ -1516,6 +1516,24 @@ try {
   }
 } catch (e) {}
 
+
+/* امسح بيانات اللغة اليابانية القديمة من الكاش — مش محتاجينها وبتاخد 34 ميجا */
+try {
+  var _rq = indexedDB.open('keyval-store');
+  _rq.onsuccess = function () {
+    var _db = _rq.result;
+    if (!_db.objectStoreNames.length) { _db.close(); return; }
+    var _tx = _db.transaction(_db.objectStoreNames[0], 'readwrite');
+    var _st = _tx.objectStore(_db.objectStoreNames[0]);
+    var _cur = _st.openCursor();
+    _cur.onsuccess = function (e) {
+      var c = e.target.result;
+      if (!c) { _db.close(); return; }
+      if (String(c.key).indexOf('jpn') > -1) c.delete();
+      c.continue();
+    };
+  };
+} catch (e) {}
 window.addEventListener('DOMContentLoaded', route);
 if (document.readyState !== 'loading') route();
 
