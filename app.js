@@ -898,13 +898,13 @@ async function translateOnce(text, tl) {
     }
   } catch (e) {}
   return '';
+}
 
 async function translate(text, tl) {
   const first = await translateOnce(text, tl);
   if (first) return first;
   await new Promise((r) => setTimeout(r, 800));
   return translateOnce(text, tl);
-}
 }
 
 function bindDetailTranslate(item) {
