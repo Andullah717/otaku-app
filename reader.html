@@ -240,13 +240,13 @@ main { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; outline: none;
 .ov-wrap img { display: block; max-width: 100%; margin: 0 auto; }
 #ov-layer { position: absolute; inset: 0; }
 #ov-layer.ov-off { opacity: 0; pointer-events: none; }
-.ov { position: absolute; background: rgba(255,255,255,.86); color: #111; border-radius: 4px; padding: 1px 4px; line-height: 1.15; direction: rtl; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.07); cursor: pointer; }
+.ov { position: absolute; background: #fff; color: #111; border-radius: 4px; padding: 1px 4px; line-height: 1.15; direction: rtl; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.07); cursor: pointer; }
 .ov.ov-src { background: rgba(255,244,200,.97); direction: ltr; text-align: left; }
 
 .ov { box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; }
 .dbg { position: absolute; border: 1px solid rgba(255,0,0,.85); box-sizing: border-box; pointer-events: none; }
 
-#ov-layer.ov-both .ov { background: rgba(255,255,255,.95); }
+#ov-layer.ov-both .ov { background: rgba(255,255,255,.86); }
 .ov-modes { display: flex; gap: 8px; margin: 12px 0; }
 .ov-modes .btn { flex: 1; }
 .ov-mode.is-on { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -261,6 +261,15 @@ main { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; outline: none;
 .reader-ar { max-height: 38vh; overflow: auto; padding: 10px 14px; background: #fff; border-top: 1px solid var(--hairline); }
 .reader-nav { display: flex; gap: 10px; padding: 10px 14px; background: #fff; border-top: 1px solid var(--hairline); }
 .reader-nav .btn { flex: 1; }
+.rp-wrap { position: relative; display: block; max-width: 100%; }
+.rp-wrap img { max-width: 100%; display: block; }
+#rd-ov { position: absolute; inset: 0; }
+#rd-ov.ov-off { display: none; }
+.rov { position: absolute; background: #fff; color: #111; border-radius: 4px; padding: 1px 4px; line-height: 1.15; direction: rtl; overflow: hidden; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; box-shadow: 0 0 0 1px rgba(0,0,0,.07); }
+#rd-ov.ov-both .rov { background: rgba(255,255,255,.86); }
+.rd-modes { display: flex; gap: 4px; }
+.rd-modes .btn { padding: 4px 8px; font-size: 12px; }
+.rd-modes .btn.is-on { background: var(--accent); color: #fff; border-color: var(--accent); }
 
 </style>
 </head>
@@ -542,7 +551,7 @@ function fetchBlob(target, referer, custom) {
     if (i >= ctx.pages.length) { ctx.done(); return; }
     var key = pageKey(ctx.chapterUrl, i);
     idbGet('pages', key).then(function (cached) {
-      if (cached && cached.pairs && cached.pairs.length) {
+      if (cached && cached.blocks && cached.blocks.length) {
         ctx.onPage(i, cached);
         ctx.next = i + 1;
         processChapter(ctx);
@@ -552,8 +561,8 @@ function fetchBlob(target, referer, custom) {
         .then(function (res) {
           var src = URL.createObjectURL(res.blob);
           return ctx.ocr(src).then(function (data) {
-            return Promise.resolve(ctx.pairs(data)).then(function (pairs) {
-              var rec = { key: key, chapter: ctx.chapterUrl, index: i, blob: res.blob, pairs: pairs || [], via: res.via, ts: Date.now() };
+            return Promise.resolve(ctx.blocks(data)).then(function (blocks) {
+              var rec = { key: key, chapter: ctx.chapterUrl, index: i, blob: res.blob, blocks: blocks || [], via: res.via, ts: Date.now() };
               return idbPut('pages', rec).then(function () {
                 ctx.onPage(i, rec);
                 ctx.next = i + 1;
@@ -666,10 +675,12 @@ function fetchBlob(target, referer, custom) {
       bodyEl.innerHTML =
         '<div class="reader" id="rd-reader">' +
           '<div class="reader-bar"><span id="rd-count">1 / ' + state.pages.length + '</span>' +
-            '<button class="btn ghost" id="rd-hide" type="button">إخفاء الأصل</button>' +
+            '<span class="rd-modes"><button class="btn ghost rd-mode" data-mode="src" type="button">الأصل</button>' +
+            '<button class="btn ghost rd-mode is-on" data-mode="ar" type="button">عربي</button>' +
+            '<button class="btn ghost rd-mode" data-mode="both" type="button">الاتنين</button></span>' +
             '<button class="btn ghost" id="rd-exit" type="button">اقفل</button></div>' +
           '<div class="reader-progress"><div id="rd-fill"></div></div>' +
-          '<div class="reader-page"><img id="rd-img" alt=""></div>' +
+          '<div class="reader-page"><div class="rp-wrap"><img id="rd-img" alt=""><div id="rd-ov"></div></div></div>' +
           '<div class="reader-ar" id="rd-ar"></div>' +
           '<div class="reader-nav"><button class="btn" id="rd-prev" type="button">السابق</button>' +
             '<button class="btn" id="rd-next" type="button">التالي</button></div>' +
@@ -679,6 +690,93 @@ function fetchBlob(target, referer, custom) {
       var total = state.pages.length;
 
       function paintProgress() { el('rd-fill').style.width = Math.round((done / total) * 100) + '%'; }
+
+      var mode = 'ar';
+
+      function pct(v, t) { return (v / t) * 100; }
+
+      function chunkText(text, weights) {
+        var words = String(text || '').split(/\s+/).filter(Boolean);
+        if (!words.length) return weights.map(function () { return ''; });
+        var n = weights.length;
+        var total = weights.reduce(function (a, b) { return a + b; }, 0) || n;
+        var out = [];
+        var idx = 0;
+        for (var i = 0; i < n; i++) {
+          var left = n - i;
+          var want = i === n - 1 ? words.length - idx : Math.round(words.length * (weights[i] / total));
+          want = Math.max(1, Math.min(want, words.length - idx - (left - 1)));
+          out.push(words.slice(idx, idx + want).join(' '));
+          idx += want;
+        }
+        return out;
+      }
+
+      function fitOne(node) {
+        node.style.fontSize = '8px';
+        var fs = 8;
+        while (fs < 30 && node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth) {
+          fs++;
+          node.style.fontSize = fs + 'px';
+        }
+        node.style.fontSize = Math.max(8, fs - 1) + 'px';
+      }
+
+      function applyMode() {
+        var layer = el('rd-ov');
+        if (!layer) return;
+        layer.className = mode === 'src' ? 'ov-off' : (mode === 'both' ? 'ov-both' : '');
+        Array.prototype.forEach.call(document.querySelectorAll('.rd-mode'), function (b) {
+          b.classList.toggle('is-on', b.getAttribute('data-mode') === mode);
+        });
+        Array.prototype.forEach.call(layer.querySelectorAll('.rov'), function (node) {
+          var top = parseFloat(node.getAttribute('data-top')) || 0;
+          var h = parseFloat(node.getAttribute('data-h')) || 0;
+          if (mode === 'both') node.style.top = (top + 2 * h <= 100 ? top + h : Math.max(0, top - h)) + '%';
+          else node.style.top = top + '%';
+          node.style.height = h + '%';
+          fitOne(node);
+        });
+      }
+
+      function drawOverlay(rec) {
+        var layer = el('rd-ov');
+        var img = el('rd-img');
+        if (!layer || !img) return;
+        layer.innerHTML = '';
+        var blocks = (rec && rec.blocks) || [];
+        if (!blocks.length || !img.naturalWidth) { return; }
+        var nw = img.naturalWidth;
+        var nh = img.naturalHeight;
+        var html = '';
+        blocks.forEach(function (b) {
+          var ar = String(b.ar || '').trim();
+          if (!ar) return;
+          var rs = (b.rects && b.rects.length) ? b.rects.slice() : (b.bbox ? [b.bbox] : []);
+          if (!rs.length) return;
+          rs.sort(function (a, c) { return a.y0 - c.y0; });
+          var w = rs.map(function (r) { return Math.max(1, r.x1 - r.x0); });
+          var parts = chunkText(ar, w);
+          var lt = (b.lines || []).map(function (l) { return String((l && l.text) || '').trim(); });
+          rs.forEach(function (r, li) {
+            var own = String(parts[li] || '').trim() || String(lt[li] || '').trim() || ar;
+            var h = Math.max(1, r.y1 - r.y0);
+            html += '<div class="rov" data-top="' + pct(r.y0, nh) + '" data-h="' + pct(h, nh) + '"' +
+              ' style="left:' + pct(r.x0, nw) + '%;top:' + pct(r.y0, nh) + '%;width:' + pct(r.x1 - r.x0, nw) + '%;height:' + pct(h, nh) + '%">' +
+              ctx.esc(own) + '</div>';
+          });
+        });
+        layer.innerHTML = html;
+        applyMode();
+      }
+
+      Array.prototype.forEach.call(document.querySelectorAll('.rd-mode'), function (b) {
+        b.addEventListener('click', function () {
+          mode = b.getAttribute('data-mode');
+          applyMode();
+        });
+      });
+      el('rd-img').addEventListener('load', function () { drawOverlay(state.recs[state.current]); });
 
       function paintPage(i) {
         state.current = i;
@@ -690,11 +788,14 @@ function fetchBlob(target, referer, custom) {
           el('rd-img').removeAttribute('src');
           el('rd-img').alt = 'بتتحمّل…';
         }
-        el('rd-ar').innerHTML = rec && rec.pairs && rec.pairs.length
-          ? rec.pairs.map(function (p) {
-              return '<div class="ocr-pair"><div class="ocr-ar" dir="rtl">' + ctx.esc(p[1] || '') + '</div></div>';
+        var blocks = (rec && rec.blocks) || [];
+        el('rd-ar').innerHTML = blocks.length
+          ? blocks.map(function (b) {
+              return '<div class="ocr-pair"><div class="ocr-src" dir="ltr">' + ctx.esc(b.text || '') + '</div>' +
+                '<div class="ocr-ar" dir="rtl">' + ctx.esc(b.ar || '') + '</div></div>';
             }).join('')
           : '<div class="tr-note">لسه بتترجم…</div>';
+        drawOverlay(rec);
         el('rd-prev').disabled = i === 0;
         el('rd-next').disabled = i >= total - 1;
       }
@@ -702,13 +803,20 @@ function fetchBlob(target, referer, custom) {
       el('rd-prev').addEventListener('click', function () { if (state.current > 0) paintPage(state.current - 1); });
       el('rd-next').addEventListener('click', function () { if (state.current < total - 1) paintPage(state.current + 1); });
       el('rd-exit').addEventListener('click', function () { bodyEl.innerHTML = ''; say(''); library(); });
-      el('rd-hide').addEventListener('click', function () {
-        var img = el('rd-img');
-        img.style.display = img.style.display === 'none' ? '' : 'none';
-      });
 
       I.idbPut('chapters', { url: state.chapter, count: total, ts: Date.now(), title: state.chapter }).catch(function () {});
       paintPage(0);
+
+      if (/[?&]debug=1/.test(location.search)) {
+        window.__rdDraw = function (rec) {
+          state.chapter = 'debug://page';
+          state.pages = [{ url: 'debug://page' }];
+          startReader('');
+          state.recs[0] = rec;
+          paintPage(0);
+        };
+        return;
+      }
 
       I.processChapter({
         chapterUrl: state.chapter,
@@ -716,7 +824,7 @@ function fetchBlob(target, referer, custom) {
         pages: state.pages,
         next: 0,
         ocr: function (src) { return ctx.ocr(src, el('rd-lang').value); },
-        pairs: function (data) { return ctx.pairsFromOcr(data); },
+        blocks: function (data) { return ctx.blocksFromOcr(data); },
         onPage: function (i, rec) {
           state.recs[i] = rec;
           done++;
@@ -1867,6 +1975,7 @@ function renderOverlay(resEl, src, blocks) {
   }
 
   function place() {
+    let fallbackCount = 0;
     const nw = img.naturalWidth || 1;
     const nh = img.naturalHeight || 1;
     let html = '';
@@ -1876,7 +1985,16 @@ function renderOverlay(resEl, src, blocks) {
       if (!rs.length) return;
       rs.sort(function (a, c) { return a.y0 - c.y0; });
       const weights = rs.map(function (r) { return Math.max(1, r.x1 - r.x0); });
-      const chunks = splitChunks(b.ar || '', rs);
+      const arText = String(b.ar || '').trim();
+      const chunks = splitChunks(arText, weights);
+      const lineTexts = (b.lines || []).map(function (l) { return String((l && l.text) || '').trim(); });
+      function boxText(li) {
+        const own = String(chunks[li] || '').trim();
+        if (own) return own;
+        const src = String(lineTexts[li] || '').trim();
+        if (src) { fallbackCount++; return src; }
+        return arText;
+      }
       rs.forEach(function (r, li) {
         const h = Math.max(1, r.y1 - r.y0);
         const nextY = (li + 1 < rs.length) ? rs[li + 1].y0 : (r.y1 + h * 0.6);
@@ -1885,10 +2003,11 @@ function renderOverlay(resEl, src, blocks) {
           ' data-top="' + pct(r.y0, nh) + '" data-h="' + pct(h, nh) + '"' +
           ' data-next="' + pct(nextY, nh) + '" data-gap="' + pct(gap, nh) + '"' +
           ' style="left:' + pct(r.x0, nw) + '%;top:' + pct(r.y0, nh) + '%;width:' + pct(r.x1 - r.x0, nw) + '%;height:' + pct(h, nh) + '%">' +
-          esc(chunks[li] || '') + '</div>';
+          esc(boxText(li)) + '</div>';
       });
     });
     layer.innerHTML = html;
+    window.__ovFallback = fallbackCount;
     fitBoxes();
     setMode(mode);
   }
@@ -2037,8 +2156,17 @@ async function viewTr() {
       const out = [];
       for (let i = 0; i < todo.length; i++) {
         statusEl.textContent = 'بيترجم… ' + (i + 1) + ' / ' + todo.length;
-        const ar = await translate(todo[i].text);
-        out.push({ text: todo[i].text, ar: ar || todo[i].text, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length,
+        let ar = await translate(todo[i].text);
+        if (!ar || !String(ar).trim() || String(ar).trim() === String(todo[i].text).trim()) {
+          const parts = [];
+          const ls = todo[i].lines || [];
+          for (let k = 0; k < ls.length; k++) {
+            const one = await translate(String((ls[k] && ls[k].text) || '').trim());
+            if (one && String(one).trim()) parts.push(String(one).trim());
+          }
+          if (parts.length) ar = parts.join(' ');
+        }
+        out.push({ text: todo[i].text, ar: ar || todo[i].text, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length, lines: todo[i].lines,
           rects: (todo[i].lines || []).map((l) => l.bbox).filter(Boolean) });
       }
       statusEl.hidden = true;
@@ -2073,19 +2201,41 @@ function viewReader() {
     settings: settings,
     saveSettings: saveSettings,
     ocr: function (src, lang) { return ocrImage(src, lang || 'eng', function () {}); },
-    pairsFromOcr: async function (data) {
-      var lines;
-      if (Array.isArray(data.lines) && data.lines.length) {
-        lines = data.lines.filter(function (l) { return (l.confidence == null ? 100 : l.confidence) >= 45; })
-          .map(function (l) { return (l.text || '').trim(); })
-          .filter(function (t) { return t.length > 1; });
-      } else {
-        lines = String(data.text || '').split('\n').map(function (l) { return l.trim(); })
-          .filter(function (t) { return t.length > 1; });
+    blocksFromOcr: async function (data) {
+      function cleanLine(t) {
+        return String(t || '')
+          .replace(/[\u200b-\u200f\u202a-\u202e]/g, '')
+          .replace(/^[\s|_~\u2022\u00b7.,;:!?\-\u2013\u2014*=+'"()\[\]{}<>\/\\]+/, '')
+          .replace(/[\s|_~\u2022\u00b7.,;:!?\-\u2013\u2014*=+'"()\[\]{}<>\/\\]+$/, '')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
       }
+      var blocks = buildBlocks(data);
       var out = [];
-      for (var i = 0; i < Math.min(lines.length, 40); i++) {
-        out.push([lines[i], await translate(lines[i])]);
+      var n = 0;
+      for (var i = 0; i < blocks.length && n < 60; i++) {
+        var blk = blocks[i];
+        var text = cleanLine(blk.text);
+        if (text.length < 2) continue;
+        var ar = await translate(text);
+        if (!ar || !String(ar).trim() || String(ar).trim() === text) {
+          var parts = [];
+          var ls = blk.lines || [];
+          for (var k = 0; k < ls.length; k++) {
+            var one = await translate(cleanLine(ls[k].text));
+            if (one && String(one).trim()) parts.push(String(one).trim());
+          }
+          if (parts.length) ar = parts.join(' ');
+        }
+        out.push({
+          text: text,
+          ar: ar || '',
+          conf: blk.conf,
+          bbox: blk.bbox,
+          rects: (blk.lines || []).map(function (l) { return l.bbox; }).filter(Boolean),
+          lines: (blk.lines || []).map(function (l) { return { text: cleanLine(l.text), bbox: l.bbox }; })
+        });
+        n++;
       }
       return out;
     }
