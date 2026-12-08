@@ -738,7 +738,7 @@ function fetchBlob(target, referer, custom) {
         var nh = img.naturalHeight;
         var html = '';
         blocks.forEach(function (b) {
-          var ar = String(b.ar || '').trim() || String(b.text || '').trim();
+          var ar = String(b.ar || '').trim();
           if (!ar) return;
           var bb = b.bbox;
           if (!bb) return;
@@ -820,20 +820,28 @@ function fetchBlob(target, referer, custom) {
         }
       }
 
+      function pageScale(i) {
+        return (i === state.current || i === state.current + 1) ? 2 : 1.5;
+      }
+
       function runOne(i) {
         running = true;
         inflight[i] = true;
+        var t0 = Date.now();
+        var sc = pageScale(i);
         I.loadPage({
           chapterUrl: state.chapter,
           customProxy: proxyBase,
           pages: state.pages,
-          ocr: function (src) { return ctx.ocr(src, el('rd-lang').value); },
+          ocr: function (src) { return ctx.ocr(src, el('rd-lang').value, pageScale(i)); },
           blocks: function (data) { return ctx.blocksFromOcr(data); }
         }, i).then(function (rec) {
           inflight[i] = false;
           running = false;
           state.recs[i] = rec;
           doneCount++;
+          if (!window.__rdTimes) window.__rdTimes = [];
+          window.__rdTimes.push({ i: i, ms: Date.now() - t0, scale: sc });
           paintProgress();
           if (i === state.current) paintPage(i);
           pump();
@@ -841,6 +849,8 @@ function fetchBlob(target, referer, custom) {
           inflight[i] = false;
           running = false;
           doneCount++;
+          if (!window.__rdTimes) window.__rdTimes = [];
+          window.__rdTimes.push({ i: i, ms: Date.now() - t0, scale: sc, err: String((err && err.message) || err) });
           paintProgress();
           if (i === state.current) {
             if (el('rd-img') && state.pages[i]) el('rd-img').src = state.pages[i].url;
@@ -1907,7 +1917,7 @@ function tessEnv() {
 
 async function ensureTesseract() { await tessEnv(); }
 
-function prepOcrImage(src) {
+function prepOcrImage(src, want) {
   return new Promise((resolve) => {
     const done = (v) => resolve(v);
     try {
@@ -1916,8 +1926,9 @@ function prepOcrImage(src) {
         try {
           const w = img.naturalWidth, h = img.naturalHeight;
           if (!w || !h) return done({ canvas: null, scale: 1 });
-          const cap = 3200;
-          const scale = Math.max(1, Math.min(2, cap / Math.max(w, h)));
+          const cap = 4200;
+          const base = Math.max(1, Math.min(2, cap / Math.max(w, h)));
+          const scale = want ? Math.max(1, Math.min(2, Math.min(want, cap / Math.max(w, h)))) : base;
           if (scale <= 1.02) return done({ canvas: null, scale: 1 });
           const cv = document.createElement('canvas');
           cv.width = Math.round(w * scale);
@@ -1942,7 +1953,7 @@ function prepOcrImage(src) {
   });
 }
 
-async function ocrImage(src, lang, onProgress) {
+async function ocrImage(src, lang, onProgress, wantScale) {
   const env = await tessEnv();
   const worker = await Tesseract.createWorker(lang, 1, {
     workerPath: env.workerPath,
@@ -1952,7 +1963,7 @@ async function ocrImage(src, lang, onProgress) {
     logger: onProgress || function () {}
   });
   await worker.setParameters({ tessedit_pageseg_mode: '3' });
-  const prep = await prepOcrImage(src);
+  const prep = await prepOcrImage(src, wantScale);
   const res = await worker.recognize(prep.canvas || src);
   await worker.terminate();
   const data = (res && res.data) || { text: '' };
@@ -2267,7 +2278,7 @@ function viewReader() {
     toast: toast,
     settings: settings,
     saveSettings: saveSettings,
-    ocr: function (src, lang) { return ocrImage(src, lang || 'eng', function () {}); },
+    ocr: function (src, lang, scale) { return ocrImage(src, lang || 'eng', function () {}, scale); },
     blocksFromOcr: async function (data) {
       function cleanLine(t) {
         return String(t || '')
@@ -2314,12 +2325,14 @@ function viewReader() {
       }
       function wordsToLines(ws) {
         var sorted = ws.slice().sort(function (a, b) { return (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0); });
+        var hs = ws.map(hOf).sort(function (a, b) { return a - b; });
+        var medH = hs.length ? hs[Math.floor(hs.length / 2)] : 10;
         var lines = [];
         sorted.forEach(function (w) {
           var yc = (w.bbox.y0 + w.bbox.y1) / 2;
           var hit = null;
           for (var i = 0; i < lines.length; i++) {
-            if (Math.abs(lines[i].yc - yc) < 0.6 * hOf(w)) { hit = lines[i]; break; }
+            if (Math.abs(lines[i].yc - yc) < 0.5 * medH) { hit = lines[i]; break; }
           }
           if (!hit) { hit = { yc: yc, ws: [] }; lines.push(hit); }
           hit.ws.push(w);
@@ -2362,9 +2375,26 @@ function viewReader() {
         });
       });
       blocks.sort(function (a, b) { return (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0); });
+      function readingOk(text, conf) {
+        var letters = (text.match(/[A-Za-z]/g) || []).length;
+        var solid = text.replace(/\s+/g, '').length || 1;
+        if (conf < 65) return false;
+        if (letters / solid < 0.7) return false;
+        if (letters < 4) return false;
+        var toks = text.split(/\s+/).filter(Boolean);
+        if (toks.length < 2) return false;
+        var good = toks.filter(function (t) { return /^[A-Za-z][A-Za-z'’,.!?;:-]*$/.test(t); }).length;
+        return (good / toks.length) >= 0.6;
+      }
       var out = [];
       for (var i = 0; i < blocks.length && i < 40; i++) {
         var blk = blocks[i];
+        if (!readingOk(blk.text, blk.conf)) {
+          blk.ar = '';
+          blk.low = true;
+          out.push(blk);
+          continue;
+        }
         var ar = await translate(blk.text);
         if (!ar || !String(ar).trim() || String(ar).trim() === blk.text) {
           var parts = [];
@@ -2430,4 +2460,4 @@ if (document.readyState !== 'loading') route();
 
 </script>
 </body>
-    </html>
+          </html>
