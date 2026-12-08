@@ -901,10 +901,12 @@ async function translateOnce(text, tl) {
 }
 
 async function translate(text, tl) {
-  const first = await translateOnce(text, tl);
-  if (first) return first;
-  await new Promise((r) => setTimeout(r, 800));
-  return translateOnce(text, tl);
+  for (let i = 0; i < 3; i++) {
+    const out = await translateOnce(text, tl);
+    if (out) return out;
+    await new Promise((r) => setTimeout(r, 900 + i * 1400));
+  }
+  return '';
 }
 
 function bindDetailTranslate(item) {
@@ -1263,7 +1265,7 @@ async function viewTr() {
       for (let i = 0; i < todo.length; i++) {
         statusEl.textContent = 'بيترجم… ' + (i + 1) + ' / ' + todo.length;
         const ar = await translate(todo[i].text);
-        out.push({ text: todo[i].text, ar: ar, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length,
+        out.push({ text: todo[i].text, ar: ar || todo[i].text, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length,
           rects: (todo[i].lines || []).map((l) => l.bbox).filter(Boolean) });
       }
       statusEl.hidden = true;
