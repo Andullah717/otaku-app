@@ -546,7 +546,7 @@ function fetchBlob(target, referer, custom) {
   }
 
   /* ---------- المعالجة صفحة بصفحة ---------- */
-  function pageKey(chapterUrl, index) { return 'v5|' + chapterUrl + '|' + index; }
+  function pageKey(chapterUrl, index) { return 'v6|' + chapterUrl + '|' + index; }
 
   function loadPage(ctx, i) {
     var key = pageKey(ctx.chapterUrl, i);
@@ -2497,6 +2497,7 @@ function viewReader() {
       for (var i = 0; i < blocks.length && i < 40; i++) {
         var blk = blocks[i];
         if (!readingOk(blk.text, blk.conf)) {
+          if (blk.conf < 55) continue;
           blk.ar = '';
           blk.low = true;
           out.push(blk);
