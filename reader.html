@@ -267,6 +267,8 @@ main { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; outline: none;
 #rd-ov.ov-off { display: none; }
 .rov { position: absolute; background: #fff; color: #111; border-radius: 4px; padding: 1px 4px; line-height: 1.15; direction: rtl; overflow: hidden; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; box-shadow: 0 0 0 1px rgba(0,0,0,.07); }
 #rd-ov.ov-both .rov { background: rgba(255,255,255,.86); }
+.rd-jump { display: flex; gap: 4px; align-items: center; }
+.rd-jump input { width: 58px; padding: 4px 6px; font-size: 12px; text-align: center; }
 .rd-modes { display: flex; gap: 4px; }
 .rd-modes .btn { padding: 4px 8px; font-size: 12px; }
 .rd-modes .btn.is-on { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -546,36 +548,22 @@ function fetchBlob(target, referer, custom) {
   /* ---------- المعالجة صفحة بصفحة ---------- */
   function pageKey(chapterUrl, index) { return chapterUrl + '|' + index; }
 
-  function processChapter(ctx) {
-    var i = ctx.next;
-    if (i >= ctx.pages.length) { ctx.done(); return; }
+  function loadPage(ctx, i) {
     var key = pageKey(ctx.chapterUrl, i);
-    idbGet('pages', key).then(function (cached) {
+    return idbGet('pages', key).then(function (cached) {
       if (cached && cached.blocks && cached.blocks.length) {
-        ctx.onPage(i, cached);
-        ctx.next = i + 1;
-        processChapter(ctx);
-        return;
+        cached.cached = true;
+        return cached;
       }
-      return fetchBlob(ctx.pages[i].url, ctx.chapterUrl, ctx.customProxy)
-        .then(function (res) {
-          var src = URL.createObjectURL(res.blob);
-          return ctx.ocr(src).then(function (data) {
-            return Promise.resolve(ctx.blocks(data)).then(function (blocks) {
-              var rec = { key: key, chapter: ctx.chapterUrl, index: i, blob: res.blob, blocks: blocks || [], via: res.via, ts: Date.now() };
-              return idbPut('pages', rec).then(function () {
-                ctx.onPage(i, rec);
-                ctx.next = i + 1;
-                processChapter(ctx);
-              });
-            });
+      return fetchBlob(ctx.pages[i].url, ctx.chapterUrl, ctx.customProxy).then(function (res) {
+        var src = URL.createObjectURL(res.blob);
+        return ctx.ocr(src).then(function (data) {
+          return Promise.resolve(ctx.blocks(data)).then(function (blocks) {
+            var rec = { key: key, chapter: ctx.chapterUrl, index: i, blob: res.blob, blocks: blocks || [], via: res.via, ts: Date.now() };
+            return idbPut('pages', rec).then(function () { return rec; });
           });
-        })
-        .catch(function (err) {
-          ctx.onError(i, err, ctx.pages[i].url);
-          ctx.next = i + 1;
-          processChapter(ctx);
         });
+      });
     });
   }
 
@@ -585,7 +573,7 @@ function fetchBlob(target, referer, custom) {
     fetchBlob: fetchBlob,
     describe: describe,
     pageKey: pageKey,
-    processChapter: processChapter,
+    loadPage: loadPage,
     openDB: openDB,
     idbGet: idbGet,
     idbPut: idbPut,
@@ -675,6 +663,7 @@ function fetchBlob(target, referer, custom) {
       bodyEl.innerHTML =
         '<div class="reader" id="rd-reader">' +
           '<div class="reader-bar"><span id="rd-count">1 / ' + state.pages.length + '</span>' +
+            '<span class="rd-jump"><input id="rd-jump" type="number" min="1" value="1" inputmode="numeric"><button class="btn ghost" id="rd-go" type="button">اذهب</button></span>' +
             '<span class="rd-modes"><button class="btn ghost rd-mode" data-mode="src" type="button">الأصل</button>' +
             '<button class="btn ghost rd-mode is-on" data-mode="ar" type="button">عربي</button>' +
             '<button class="btn ghost rd-mode" data-mode="both" type="button">الاتنين</button></span>' +
@@ -686,10 +675,9 @@ function fetchBlob(target, referer, custom) {
             '<button class="btn" id="rd-next" type="button">التالي</button></div>' +
         '</div>';
 
-      var done = 0;
       var total = state.pages.length;
 
-      function paintProgress() { el('rd-fill').style.width = Math.round((done / total) * 100) + '%'; }
+      function paintProgress() { el('rd-fill').style.width = Math.round((doneCount / total) * 100) + '%'; }
 
       var mode = 'ar';
 
@@ -781,6 +769,7 @@ function fetchBlob(target, referer, custom) {
       function paintPage(i) {
         state.current = i;
         el('rd-count').textContent = (i + 1) + ' / ' + total;
+        if (el('rd-jump')) el('rd-jump').value = i + 1;
         var rec = state.recs[i];
         if (rec && rec.blob) {
           el('rd-img').src = URL.createObjectURL(rec.blob);
@@ -800,8 +789,8 @@ function fetchBlob(target, referer, custom) {
         el('rd-next').disabled = i >= total - 1;
       }
 
-      el('rd-prev').addEventListener('click', function () { if (state.current > 0) paintPage(state.current - 1); });
-      el('rd-next').addEventListener('click', function () { if (state.current < total - 1) paintPage(state.current + 1); });
+      el('rd-prev').addEventListener('click', function () { if (state.current > 0) gotoPage(state.current - 1); });
+      el('rd-next').addEventListener('click', function () { if (state.current < total - 1) gotoPage(state.current + 1); });
       el('rd-exit').addEventListener('click', function () { bodyEl.innerHTML = ''; say(''); library(); });
 
       I.idbPut('chapters', { url: state.chapter, count: total, ts: Date.now(), title: state.chapter }).catch(function () {});
@@ -818,28 +807,68 @@ function fetchBlob(target, referer, custom) {
         return;
       }
 
-      I.processChapter({
-        chapterUrl: state.chapter,
-        customProxy: proxyBase,
-        pages: state.pages,
-        next: 0,
-        ocr: function (src) { return ctx.ocr(src, el('rd-lang').value); },
-        blocks: function (data) { return ctx.blocksFromOcr(data); },
-        onPage: function (i, rec) {
+      var queue = [];
+      var running = false;
+      var doneCount = 0;
+      var inflight = {};
+      for (var q = 0; q < total; q++) queue.push(q);
+
+      function pump() {
+        if (running) return;
+        while (queue.length) {
+          var idx = queue.shift();
+          if (state.recs[idx] || inflight[idx]) continue;
+          runOne(idx);
+          return;
+        }
+      }
+
+      function runOne(i) {
+        running = true;
+        inflight[i] = true;
+        I.loadPage({
+          chapterUrl: state.chapter,
+          customProxy: proxyBase,
+          pages: state.pages,
+          ocr: function (src) { return ctx.ocr(src, el('rd-lang').value); },
+          blocks: function (data) { return ctx.blocksFromOcr(data); }
+        }, i).then(function (rec) {
+          inflight[i] = false;
+          running = false;
           state.recs[i] = rec;
-          done++;
+          doneCount++;
           paintProgress();
           if (i === state.current) paintPage(i);
-        },
-        onError: function (i, err, pageUrl) {
-          done++;
+          pump();
+        }).catch(function (err) {
+          inflight[i] = false;
+          running = false;
+          doneCount++;
           paintProgress();
           if (i === state.current) {
-            if (pageUrl && el('rd-img')) el('rd-img').src = pageUrl;
+            if (el('rd-img') && state.pages[i]) el('rd-img').src = state.pages[i].url;
             el('rd-ar').innerHTML = '<div class="tr-note">الصفحة دي مش اتقرت: ' + ctx.esc((err && err.message) || err) + '</div>';
           }
-        },
-        done: function () { paintProgress(); }
+          pump();
+        });
+      }
+
+      function ensurePage(i) {
+        if (state.recs[i] || inflight[i]) return;
+        if (queue.indexOf(i) === -1) queue.unshift(i);
+        pump();
+      }
+
+      function gotoPage(n) {
+        var i = Math.max(0, Math.min(total - 1, n));
+        paintPage(i);
+        ensurePage(i);
+      }
+
+      el('rd-go').addEventListener('click', function () {
+        var v = parseInt(el('rd-jump').value, 10);
+        if (!v) return;
+        gotoPage(v - 1);
       });
     }
 
@@ -2290,4 +2319,4 @@ if (document.readyState !== 'loading') route();
 
 </script>
 </body>
-</html>
+  </html>
