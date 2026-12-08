@@ -23,7 +23,7 @@ const LS = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} }
 };
 
-let settings = Object.assign({ tmdbKey: '' }, LS.get(SKEY, {}));
+let settings = Object.assign({ tmdbKey: '', geminiKey: '', readerProxy: '' }, LS.get(SKEY, {}));
 function saveSettings() { LS.set(SKEY, settings); }
 
 let myList = LS.get(LKEY, []);
@@ -829,6 +829,13 @@ async function viewSettings() {
       '<div class="actions"><button class="btn primary" id="savekey">حفظ</button><button class="btn" id="testkey">اختبر المفتاح</button></div>' +
       '<div id="keystate"></div>' +
     '</div>' +
+    '<div class="block"><h3>مفتاح Gemini (اختياري)</h3>' +
+      '<div class="field"><label for="gemkey">Google AI Studio API Key</label>' +
+      '<input id="gemkey" type="text" dir="ltr" placeholder="AIza..." value="' + esc(settings.geminiKey || '') + '" autocomplete="off" spellcheck="false">' +
+      '<div class="hint">المفتاح بيتحفظ على تليفونك بس، ومش بيتبعت لأي حد غير جوجل وقت الترجمة. لو حطيته، ترجمة الفصول بتبقى أدق بكتير لأن الموديل بيقرأ الجملة اللي جانبها؛ من غيره الترجمة المجانية زي ما هي.</div></div>' +
+      '<div class="actions"><button class="btn primary" id="savegem">حفظ المفتاح</button><button class="btn ghost" id="cleargem">امسح المفتاح</button></div>' +
+      '<div id="gemstate"><div class="hint">طلبات الترجمة اللي اتعملت: ' + geminiCalls() + '</div></div>' +
+    '</div>' +
     '<div class="block"><h3>البيانات والخصوصية</h3><p>قائمتك محفوظة على تليفونك بس (localStorage)، مفيش حساب ولا سيرفر بيستقبلها. آخر بيانات بتتخزن مؤقتًا عشان التطبيق يفتح أوفلاين.</p>' +
       '<div class="actions" style="margin-top:10px"><button class="btn ghost" id="clearcache">امسح الكاش</button></div></div>' +
     '<div class="block"><h3>تثبيت على التليفون</h3><p>أندرويد (كروم): من قائمة ⋮ اختار "إضافة إلى الشاشة الرئيسية".\nآيفون (سفاري): زر المشاركة ← "إضافة إلى الشاشة الرئيسية".</p></div>' +
@@ -854,6 +861,21 @@ async function viewSettings() {
     } catch (e) {
       st.innerHTML = '<div class="note warn">المفتاح مش شغال (' + esc(e.message) + '). اتأكد إنه مفتاح v3 من غير مسافات.</div>';
     }
+  });
+
+  document.getElementById('savegem').addEventListener('click', () => {
+    settings.geminiKey = document.getElementById('gemkey').value.trim();
+    saveSettings();
+    document.getElementById('gemstate').innerHTML = settings.geminiKey
+      ? '<div class="note ok">اتحفظ. ترجمة الفصول هتستخدم Gemini من دلوقتي. لو المفتاح غلط أو خلصت الحصة، الترجمة المجانية بترجع لوحدها.</div>'
+      : '<div class="hint">مفيش مفتاح، الترجمة المجانية زي ما هي.</div>';
+  });
+
+  document.getElementById('cleargem').addEventListener('click', () => {
+    settings.geminiKey = '';
+    saveSettings();
+    document.getElementById('gemkey').value = '';
+    document.getElementById('gemstate').innerHTML = '<div class="hint">المفتاح اتمسح، الترجمة المجانية زي ما هي.</div>';
   });
 
   document.getElementById('clearcache').addEventListener('click', () => { clearCache(); toast('الكاش اتمسح'); });
@@ -907,6 +929,46 @@ async function translate(text, tl) {
     await new Promise((r) => setTimeout(r, 900 + i * 1400));
   }
   return '';
+}
+
+const GCALLS = 'otaku.gemini.calls.v1';
+function geminiCalls() { return LS.get(GCALLS, 0) || 0; }
+function geminiBump() { const n = geminiCalls() + 1; LS.set(GCALLS, n); return n; }
+
+async function geminiTranslatePage(items, key) {
+  if (!key || !items || !items.length) return null;
+  const prompt =
+    'You translate manga speech bubbles into Modern Standard Arabic for an Egyptian reader.\n' +
+    'The input is a JSON array of the bubbles of one manga page in reading order. ' +
+    'Each item has id, text, before (the previous bubble) and after (the next bubble).\n' +
+    'The text comes from OCR and may contain reading errors: merged words, stray symbols, wrong letters. ' +
+    'Use before and after to repair obvious errors, then translate the repaired line.\n' +
+    'Reply with a JSON array only, same length, same ids: [{"id": 0, "ar": "..."}]. ' +
+    'Arabic inside ar only, no commentary, no transliteration, no Latin words unless the line has a name.\n\n' +
+    JSON.stringify(items);
+  const u = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=' +
+    encodeURIComponent(key);
+  const r = await fetch(u, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+    })
+  });
+  if (!r.ok) throw new Error('gemini ' + r.status);
+  const j = await r.json();
+  const parts = (((j.candidates || [])[0] || {}).content || {}).parts;
+  const raw = Array.isArray(parts) ? parts.map((x) => (x && x.text) || '').join('') : '';
+  const clean = raw.replace(/^\s*```(json)?/i, '').replace(/```\s*$/, '').trim();
+  if (!clean) return null;
+  const arr = JSON.parse(clean);
+  if (!Array.isArray(arr)) return null;
+  const map = {};
+  arr.forEach((o) => {
+    if (o && o.id != null && typeof o.ar === 'string' && o.ar.trim()) map[o.id] = o.ar.trim();
+  });
+  return map;
 }
 
 function bindDetailTranslate(item) {
@@ -998,7 +1060,100 @@ function tessEnv() {
 
 async function ensureTesseract() { await tessEnv(); }
 
-async function ocrImage(src, lang, onProgress) {
+function detectBubbles(canvas) {
+  try {
+    const f = Math.min(1, 700 / canvas.width);
+    const w = Math.max(1, Math.round(canvas.width * f));
+    const h = Math.max(1, Math.round(canvas.height * f));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d');
+    g.drawImage(canvas, 0, 0, w, h);
+    const px = g.getImageData(0, 0, w, h).data;
+    const total = w * h;
+    const white = new Uint8Array(total);
+    for (let i = 0; i < total; i++) white[i] = px[i * 4] >= 190 ? 1 : 0;
+    const lab = new Int32Array(total).fill(-1);
+    const stack = new Int32Array(total);
+    const comps = [];
+    for (let s0 = 0; s0 < total; s0++) {
+      if (!white[s0] || lab[s0] !== -1) continue;
+      const id = comps.length;
+      let sp = 0;
+      stack[sp++] = s0; lab[s0] = id;
+      let minX = w, minY = h, maxX = 0, maxY = 0, count = 0;
+      while (sp > 0) {
+        const p = stack[--sp];
+        const x = p % w, y = (p - x) / w;
+        count++;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (x > 0 && white[p - 1] && lab[p - 1] === -1) { lab[p - 1] = id; stack[sp++] = p - 1; }
+        if (x < w - 1 && white[p + 1] && lab[p + 1] === -1) { lab[p + 1] = id; stack[sp++] = p + 1; }
+        if (y > 0 && white[p - w] && lab[p - w] === -1) { lab[p - w] = id; stack[sp++] = p - w; }
+        if (y < h - 1 && white[p + w] && lab[p + w] === -1) { lab[p + w] = id; stack[sp++] = p + w; }
+      }
+      comps.push({ id: id, minX: minX, minY: minY, maxX: maxX, maxY: maxY, count: count });
+    }
+    const out = [];
+    comps.forEach((c) => {
+      const bw = c.maxX - c.minX + 1, bh = c.maxY - c.minY + 1;
+      if (bw < 0.05 * w || bh < 0.03 * h) return;
+      const fill = c.count / (bw * bh);
+      if (fill < 0.55) return;
+      if (c.count > 0.25 * total) return;
+      let dark = 0;
+      for (let y = c.minY; y <= c.maxY; y++) {
+        for (let x = c.minX; x <= c.maxX; x++) {
+          const p = y * w + x;
+          if (lab[p] !== c.id && px[p * 4] < 120) dark++;
+        }
+      }
+      const txt = dark / c.count;
+      if (txt < 0.015 || txt > 0.35) return;
+      out.push({ x0: c.minX / f, y0: c.minY / f, x1: (c.maxX + 1) / f, y1: (c.maxY + 1) / f });
+    });
+    return out;
+  } catch (e) { return []; }
+}
+
+function prepOcrImage(src, want) {
+  return new Promise((resolve) => {
+    const done = (v) => resolve(v);
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth, h = img.naturalHeight;
+          if (!w || !h) return done({ canvas: null, scale: 1 });
+          const cap = 4200;
+          const base = Math.max(1, Math.min(2, cap / Math.max(w, h)));
+          const scale = want ? Math.max(1, Math.min(2, Math.min(want, cap / Math.max(w, h)))) : base;
+          if (scale <= 1.02) return done({ canvas: null, scale: 1 });
+          const cv = document.createElement('canvas');
+          cv.width = Math.round(w * scale);
+          cv.height = Math.round(h * scale);
+          const g = cv.getContext('2d');
+          g.imageSmoothingEnabled = true;
+          g.imageSmoothingQuality = 'high';
+          g.drawImage(img, 0, 0, cv.width, cv.height);
+          const id = g.getImageData(0, 0, cv.width, cv.height);
+          const d = id.data;
+          for (let i = 0; i < d.length; i += 4) {
+            const v = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0;
+            d[i] = v; d[i + 1] = v; d[i + 2] = v;
+          }
+          g.putImageData(id, 0, 0);
+          done({ canvas: cv, scale: scale });
+        } catch (e) { done({ canvas: null, scale: 1 }); }
+      };
+      img.onerror = () => done({ canvas: null, scale: 1 });
+      img.src = src;
+    } catch (e) { done({ canvas: null, scale: 1 }); }
+  });
+}
+
+async function ocrImage(src, lang, onProgress, wantScale) {
   const env = await tessEnv();
   const worker = await Tesseract.createWorker(lang, 1, {
     workerPath: env.workerPath,
@@ -1007,9 +1162,14 @@ async function ocrImage(src, lang, onProgress) {
     gzip: env.gzip,
     logger: onProgress || function () {}
   });
-  const res = await worker.recognize(src);
+  await worker.setParameters({ tessedit_pageseg_mode: '3' });
+  const prep = await prepOcrImage(src, wantScale);
+  const res = await worker.recognize(prep.canvas || src);
   await worker.terminate();
-  return (res && res.data) || { text: '' };
+  const data = (res && res.data) || { text: '' };
+  data.__scale = prep.scale || 1;
+  data.__bubbles = prep.canvas ? detectBubbles(prep.canvas) : [];
+  return data;
 }
 
 
@@ -1373,4 +1533,4 @@ if ('serviceWorker' in navigator) {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
-}
+        }
