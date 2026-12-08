@@ -870,7 +870,7 @@ function trHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) { h = ((h 
 function trCached(text, tl) { return trCache[tl + '|' + trHash(text)] || ''; }
 function trStore(text, tl, out) { trCache[tl + '|' + trHash(text)] = out; trDirty = true; }
 
-async function translate(text, tl) {
+async function translateOnce(text, tl) {
   tl = tl || 'ar';
   text = String(text || '').replace(/\s+/g, ' ').trim();
   if (!text) return '';
@@ -898,6 +898,13 @@ async function translate(text, tl) {
     }
   } catch (e) {}
   return '';
+
+async function translate(text, tl) {
+  const first = await translateOnce(text, tl);
+  if (first) return first;
+  await new Promise((r) => setTimeout(r, 800));
+  return translateOnce(text, tl);
+}
 }
 
 function bindDetailTranslate(item) {
@@ -1089,6 +1096,7 @@ function renderOverlay(resEl, src, blocks) {
     const nh = img.naturalHeight || 1;
     let html = '';
     blocks.forEach((b, bi) => {
+      if (!String(b.ar || '').trim()) return;
       let rs = (b.rects && b.rects.length) ? b.rects.slice() : (b.bbox ? [b.bbox] : []);
       if (!rs.length) return;
       rs.sort(function (a, c) { return a.y0 - c.y0; });
