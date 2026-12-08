@@ -1072,13 +1072,27 @@ function renderOverlay(resEl, src, blocks) {
       const l = (bb.x0 / nw) * 100;
       const t = (bb.y0 / nh) * 100;
       const w = Math.max(8, ((bb.x1 - bb.x0) / nw) * 100);
+      const h = Math.max(4, ((bb.y1 - bb.y0) / nh) * 100);
       const pxH = Math.max(1, bb.y1 - bb.y0);
-      const fs = Math.max(9, Math.min(19, (pxH / Math.max(1, b.lineCount || 1)) * 0.55));
-      return '<div class="ov" data-i="' + i + '" style="left:' + l + '%;top:' + t + '%;width:' + w + '%;font-size:' + fs + 'px">' + esc(b.ar || '') + '</div>';
+      const fs = Math.max(9, Math.min(19, (pxH / Math.max(1, b.lineCount || 1)) * 0.5));
+      return '<div class="ov" data-i="' + i + '" style="left:' + l + '%;top:' + t + '%;width:' + w + '%;height:' + h + '%;font-size:' + fs + 'px">' + esc(b.ar || '') + '</div>';
     }).join('');
   }
-  if (img.complete && img.naturalWidth) place();
-  else img.addEventListener('load', place);
+  function drawDebug() {
+    if (!/[?&]debug=1/.test(location.search)) return;
+    const nw = img.naturalWidth || 1;
+    const nh = img.naturalHeight || 1;
+    let html = '';
+    blocks.forEach((b) => {
+      (b.rects || []).forEach((r) => {
+        html += '<div class="dbg" style="left:' + (r.x0 / nw) * 100 + '%;top:' + (r.y0 / nh) * 100 + '%;width:' + ((r.x1 - r.x0) / nw) * 100 + '%;height:' + ((r.y1 - r.y0) / nh) * 100 + '%"></div>';
+      });
+    });
+    layer.insertAdjacentHTML('beforeend', html);
+  }
+  function afterPlace() { drawDebug(); }
+  if (img.complete && img.naturalWidth) { place(); afterPlace(); }
+  else img.addEventListener('load', function () { place(); afterPlace(); });
 
   layer.addEventListener('click', (e) => {
     const ov = e.target.closest('.ov');
@@ -1170,7 +1184,8 @@ async function viewTr() {
       for (let i = 0; i < todo.length; i++) {
         statusEl.textContent = 'بيترجم… ' + (i + 1) + ' / ' + todo.length;
         const ar = await translate(todo[i].text);
-        out.push({ text: todo[i].text, ar: ar, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length });
+        out.push({ text: todo[i].text, ar: ar, conf: todo[i].conf, bbox: todo[i].bbox, lineCount: (todo[i].lines || []).length,
+          rects: (todo[i].lines || []).map((l) => l.bbox).filter(Boolean) });
       }
       statusEl.hidden = true;
       renderOverlay(resEl, src, out);
